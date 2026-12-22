@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/phantom1785322-hub/LazyFlow/releases/latest"><img src="https://img.shields.io/github/v/release/phantom1785322-hub/LazyFlow?style=flat-square&color=2563EB&label=release" alt="Latest release" /></a>
+  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><img src="https://img.shields.io/github/v/release/ItzPhantomm/LazyFlow?style=flat-square&color=2563EB&label=release" alt="Latest release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-06B6D4?style=flat-square" alt="Apache-2.0 license" /></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0 or newer" />
   <img src="https://img.shields.io/badge/core-Rust-orange?style=flat-square&logo=rust" alt="Rust core" />
@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/phantom1785322-hub/LazyFlow/releases/latest"><strong>Download APK (v1.8.0)</strong></a> ·
+  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><strong>Download APK (v1.8.0)</strong></a> ·
   <a href="./ARCHITECTURE.md">Architecture</a> ·
   <a href="./SECURITY.md">Security</a> ·
   <a href="./llms.txt">llms.txt</a>
