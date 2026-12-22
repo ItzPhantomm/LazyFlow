@@ -446,6 +446,21 @@ fun PasswordVaultScreen(
         matchesType && matchesSearch
     }.sortedBy { it.title.lowercase() }
 
+    var selectedGroupKey by remember { mutableStateOf<String?>(null) }
+
+    // Group logins by normalized domain / package / title (Google Password Manager style)
+    val groupedApps = remember(filtered) {
+        filtered.groupBy { groupKeyFor(it) }
+            .map { (key, list) ->
+                val display = when {
+                    key.contains(".") && !key.startsWith("com.") && !key.startsWith("org.") && !key.startsWith("net.") -> key
+                    else -> list.firstOrNull()?.title?.ifBlank { key } ?: key
+                }
+                AppGroup(key = key, displayName = display, entries = list)
+            }
+            .sortedBy { it.displayName.lowercase() }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = LfBrand.ScreenPad, vertical = 8.dp),
@@ -656,25 +671,16 @@ fun PasswordVaultScreen(
                 }
             }
         } else {
-            items(filtered, key = { it.id }) { entry ->
-                VaultEntryCard(
-                    entry = entry,
-                    tickSecs = tickSecs,
-                    breachCount = hibpBreaches[entry.id],
-                    hasIssue = checkup.findings.any { it.entryId == entry.id },
-                    onCopy = { label, value ->
-                        vault.copySensitive(label, value)
-                        statusBanner = "$label copied (auto-clears in 30s)"
-                    },
-                    onDelete = {
-                        scope.launch {
-                            val next = entries.filterNot { it.id == entry.id }
-                            vault.saveEntries(next).onSuccess {
-                                entries = next
-                                statusBanner = "Removed ${entry.title}"
-                            }
-                        }
-                    }
+            items(groupedApps, key = { it.key }) { group ->
+                val groupHasBreach = group.entries.any { hibpBreaches.containsKey(it.id) }
+                val groupHasIssue = group.entries.any { e -> checkup.findings.any { it.entryId == e.id } }
+                val hasPasskey = group.entries.any { it.entryType == "passkey" }
+                AppGroupRow(
+                    group = group,
+                    hasBreach = groupHasBreach,
+                    hasIssue = groupHasIssue,
+                    hasPasskey = hasPasskey,
+                    onClick = { selectedGroupKey = group.key }
                 )
             }
         }
@@ -688,6 +694,32 @@ fun PasswordVaultScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
             )
         }
+    }
+
+    // Google Password Manager–style popup showing all accounts for the tapped app/site
+    val activeGroup = selectedGroupKey?.let { key -> groupedApps.find { it.key == key } }
+    if (activeGroup != null) {
+        AppAccountsPopup(
+            group = activeGroup,
+            tickSecs = tickSecs,
+            hibpBreaches = hibpBreaches,
+            findings = checkup.findings.map { it.entryId }.toSet(),
+            onDismiss = { selectedGroupKey = null },
+            onCopy = { label, value ->
+                vault.copySensitive(label, value)
+                statusBanner = "$label copied (auto-clears in 30s)"
+            },
+            onDelete = { entry ->
+                scope.launch {
+                    val next = entries.filterNot { it.id == entry.id }
+                    vault.saveEntries(next).onSuccess {
+                        entries = next
+                        statusBanner = "Removed ${entry.username.ifBlank { entry.title }}"
+                        if (activeGroup.entries.size <= 1) selectedGroupKey = null
+                    }
+                }
+            }
+        )
     }
 
     if (showPasteCsvDialog) {
@@ -754,8 +786,192 @@ fun PasswordVaultScreen(
     }
 }
 
+private data class AppGroup(
+    val key: String,
+    val displayName: String,
+    val entries: List<VaultEntry>
+)
+
+private fun groupKeyFor(entry: VaultEntry): String {
+    val rawUrl = entry.url.trim()
+    val host = if (rawUrl.isNotBlank()) {
+        runCatching {
+            val withScheme = if (rawUrl.contains("://")) rawUrl else "https://$rawUrl"
+            java.net.URI(withScheme).host?.removePrefix("www.")?.lowercase().orEmpty()
+        }.getOrDefault("")
+    } else ""
+    if (host.isNotBlank()) return host
+    if (entry.packageName.isNotBlank()) return entry.packageName.lowercase()
+    return entry.title.trim().lowercase().ifBlank { "other" }
+}
+
 @Composable
-private fun VaultEntryCard(
+private fun AppGroupRow(
+    group: AppGroup,
+    hasBreach: Boolean,
+    hasIssue: Boolean,
+    hasPasskey: Boolean,
+    onClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(cs.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (hasPasskey && group.entries.all { it.entryType == "passkey" }) cs.secondaryContainer else cs.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            if (hasPasskey && group.entries.all { it.entryType == "passkey" }) {
+                Icon(Icons.Rounded.Key, contentDescription = null, tint = cs.onSecondaryContainer, modifier = Modifier.size(20.dp))
+            } else {
+                Text(
+                    group.displayName.take(1).uppercase().ifBlank { "?" },
+                    color = cs.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = group.displayName,
+            color = cs.onSurface,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (hasBreach) {
+            VerdictChip("high_risk")
+            Spacer(Modifier.width(8.dp))
+        } else if (hasIssue) {
+            VerdictChip("caution")
+            Spacer(Modifier.width(8.dp))
+        }
+        if (group.entries.size > 1) {
+            Text(
+                text = "${group.entries.size} accounts",
+                color = cs.onSurfaceVariant,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppAccountsPopup(
+    group: AppGroup,
+    tickSecs: Long,
+    hibpBreaches: Map<String, Int>,
+    findings: Set<String>,
+    onDismiss: () -> Unit,
+    onCopy: (String, String) -> Unit,
+    onDelete: (VaultEntry) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(androidx.compose.ui.graphics.Color(0x70000000))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            androidx.compose.material3.Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = false) {}
+                    .padding(top = 80.dp),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = cs.surface,
+                tonalElevation = 4.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(cs.outlineVariant)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(cs.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                group.displayName.take(1).uppercase().ifBlank { "?" },
+                                color = cs.onPrimaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                group.displayName,
+                                color = cs.onSurface,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (group.entries.size == 1) "1 account" else "${group.entries.size} accounts",
+                                color = cs.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                        TextButton(onClick = onDismiss) { Text("Done", fontSize = 13.sp) }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        items(group.entries, key = { it.id }) { entry ->
+                            AccountCopyCard(
+                                entry = entry,
+                                tickSecs = tickSecs,
+                                breachCount = hibpBreaches[entry.id],
+                                hasIssue = findings.contains(entry.id),
+                                onCopy = onCopy,
+                                onDelete = { onDelete(entry) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountCopyCard(
     entry: VaultEntry,
     tickSecs: Long,
     breachCount: Int?,
@@ -764,9 +980,7 @@ private fun VaultEntryCard(
     onDelete: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    var expanded by remember(entry.id) { mutableStateOf(false) }
     var revealPw by remember(entry.id) { mutableStateOf(false) }
-    val chev by animateFloatAsState(if (expanded) 180f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "vchev")
     val totp = remember(entry.totpSecret, tickSecs / 1L) {
         if (entry.totpSecret.isNotBlank()) NativeVault.computeTotp(entry.totpSecret, tickSecs) else null
     }
@@ -774,96 +988,136 @@ private fun VaultEntryCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(spring(stiffness = Spring.StiffnessMedium))
-            .clip(RoundedCornerShape(LfBrand.RadiusCard))
-            .background(cs.surface)
-            .clickable { expanded = !expanded }
-            .padding(16.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(cs.surfaceVariant.copy(alpha = 0.45f))
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).background(if (entry.entryType == "passkey") cs.secondaryContainer else cs.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                if (entry.entryType == "passkey") {
-                    Icon(Icons.Rounded.Key, contentDescription = null, tint = cs.onSecondaryContainer, modifier = Modifier.size(19.dp))
-                } else {
-                    Text(
-                        entry.title.take(1).uppercase().ifBlank { "?" },
-                        color = cs.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
+        if (entry.entryType == "passkey") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Key, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Passkey", color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = LfBrand.Danger, modifier = Modifier.size(16.dp))
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(entry.title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    entry.username.ifBlank { entry.passkeyRpId.ifBlank { entry.url } },
-                    color = cs.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (breachCount != null) VerdictChip("high_risk")
-            else if (hasIssue) VerdictChip("caution")
-            else if (entry.entryType == "passkey") VerdictChip("clean")
-            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp).rotate(chev))
         }
 
-        AnimatedVisibility(visible = expanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (entry.url.isNotBlank()) {
-                    Text(entry.url, color = cs.onSurfaceVariant, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                }
-                if (entry.entryType == "passkey") {
-                    Text("Passkey RP: ${entry.passkeyRpId}", color = cs.onSurface, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text("Credential ID: ${entry.passkeyCredId.take(24)}…", color = cs.onSurfaceVariant, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (revealPw) entry.password else "•".repeat(entry.password.length.coerceIn(8, 16)),
-                            color = cs.onSurface,
-                            fontSize = 13.sp,
+        // Email / Username copy-paste row
+        if (entry.username.isNotBlank()) {
+            CopyFieldRow(
+                label = "Email / username",
+                value = entry.username,
+                isSecret = false,
+                revealed = true,
+                onToggleReveal = null,
+                onCopy = { onCopy("Username", entry.username) }
+            )
+        }
+
+        // Password copy-paste row
+        if (entry.entryType != "passkey" && entry.password.isNotEmpty()) {
+            CopyFieldRow(
+                label = "Password",
+                value = entry.password,
+                isSecret = true,
+                revealed = revealPw,
+                onToggleReveal = { revealPw = !revealPw },
+                onCopy = { onCopy("Password", entry.password) }
+            )
+        }
+
+        if (totp != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(cs.surface)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("2FA Code", color = cs.onSurfaceVariant, fontSize = 10.sp)
+                    Text(
+                        totp.code,
+                        style = TextStyle(
+                            color = cs.primary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.weight(1f)
+                            fontFeatureSettings = "tnum"
                         )
-                        IconButton(onClick = { revealPw = !revealPw }) {
-                            Icon(if (revealPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(onClick = { onCopy("Password", entry.password) }) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy password", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (totp != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(LfBrand.RadiusInner)).background(cs.surfaceContainer).padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("2FA: ${totp.code}", style = TextStyle(color = cs.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
-                            Text("${totp.remainingSecs}s", style = TextStyle(color = cs.onSurfaceVariant, fontSize = 12.sp, fontFeatureSettings = "tnum"))
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy 2FA", modifier = Modifier.size(16.dp).clickable { onCopy("2FA Code", totp.code) })
-                        }
-                    }
+                    )
                 }
-                if (breachCount != null) {
-                    Text("HIBP alert: appeared in $breachCount known breach(es). Change this password immediately.", color = LfBrand.Danger, fontSize = 11.sp)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (entry.username.isNotBlank()) {
-                        TextButton(onClick = { onCopy("Username", entry.username) }) { Text("Copy user", fontSize = 12.sp) }
-                    }
-                    TextButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = LfBrand.Danger, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Delete", color = LfBrand.Danger, fontSize = 12.sp)
-                    }
+                Text(
+                    "${totp.remainingSecs}s",
+                    style = TextStyle(color = cs.onSurfaceVariant, fontSize = 12.sp, fontFeatureSettings = "tnum")
+                )
+                IconButton(onClick = { onCopy("2FA Code", totp.code) }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy 2FA", modifier = Modifier.size(17.dp))
                 }
             }
+        }
+
+        if (breachCount != null) {
+            Text("Appeared in $breachCount known breach(es). Change this password.", color = LfBrand.Danger, fontSize = 11.sp)
+        } else if (hasIssue) {
+            Text("Weak or reused password detected by Checkup.", color = LfBrand.Danger, fontSize = 11.sp)
+        }
+
+        if (entry.entryType != "passkey") {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = LfBrand.Danger, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Delete", color = LfBrand.Danger, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CopyFieldRow(
+    label: String,
+    value: String,
+    isSecret: Boolean,
+    revealed: Boolean,
+    onToggleReveal: (() -> Unit)?,
+    onCopy: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(cs.surface)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, color = cs.onSurfaceVariant, fontSize = 10.sp)
+            Text(
+                text = if (!isSecret || revealed) value else "•".repeat(value.length.coerceIn(8, 16)),
+                color = cs.onSurface,
+                fontSize = 13.sp,
+                fontFamily = if (isSecret) FontFamily.Monospace else FontFamily.Default,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (onToggleReveal != null) {
+            IconButton(onClick = onToggleReveal, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = "Show or hide",
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+        IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy $label", tint = cs.primary, modifier = Modifier.size(17.dp))
         }
     }
 }
