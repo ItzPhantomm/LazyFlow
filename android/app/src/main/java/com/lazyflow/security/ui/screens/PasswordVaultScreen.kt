@@ -144,21 +144,43 @@ fun PasswordVaultScreen(
     val csvImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null && unlocked) {
             scope.launch {
-                val text = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                }.getOrNull()
-                if (!text.isNullOrBlank()) {
-                    val imported = vault.parseCsvImport(text)
+                val readResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val maxBytes = 4 * 1024 * 1024
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(16384)
+                            var total = 0
+                            while (total < maxBytes) {
+                                val n = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                total += n
+                            }
+                            out.toString(Charsets.UTF_8.name())
+                        } ?: ""
+                    }
+                }
+                readResult.onSuccess { text ->
+                    if (text.isBlank()) {
+                        statusBanner = "Selected file is empty or unreadable."
+                        return@onSuccess
+                    }
+                    val imported = runCatching { vault.parseCsvImport(text) }.getOrDefault(emptyList())
                     if (imported.isNotEmpty()) {
                         val merged = (entries + imported).distinctBy { "${it.title}|${it.url}|${it.username}" }
                         vault.saveEntries(merged).onSuccess {
                             entries = merged
                             statusBanner = "Imported ${imported.size} login(s) locally."
                             onLogEvent("Vault CSV import", "${imported.size} logins imported", "clean")
+                        }.onFailure { err ->
+                            statusBanner = "Could not save imported logins: ${err.message}"
                         }
                     } else {
-                        statusBanner = "No valid logins found in CSV."
+                        statusBanner = "No valid logins found in CSV (need url, username, password)."
                     }
+                }.onFailure { err ->
+                    statusBanner = "Could not open file: ${err.message ?: "permission denied"}"
                 }
             }
         }
@@ -321,12 +343,13 @@ fun PasswordVaultScreen(
                                 } else {
                                     scope.launch {
                                         isBusy = true
-                                        vault.unlockWithPassphrase(masterInput).onSuccess { list ->
+                                        val entered = masterInput
+                                        vault.unlockWithPassphrase(entered).onSuccess { list ->
                                             entries = list
                                             unlocked = true
                                             masterInput = ""
                                             if (!vault.isBiometricEnabled()) {
-                                                vault.saveWrappedPassphrase(masterInput)
+                                                vault.saveWrappedPassphrase(entered)
                                             }
                                         }.onFailure { authError = it.message ?: "Wrong passphrase." }
                                         isBusy = false
@@ -498,7 +521,10 @@ fun PasswordVaultScreen(
                             }
                         }
                     }) { Text("Set Autofill", fontSize = 12.sp, color = cs.primary) }
-                    TextButton(onClick = { csvImporter.launch(arrayOf("text/*", "text/csv", "*/*")) }) {
+                    TextButton(onClick = {
+                        runCatching { csvImporter.launch(arrayOf("*/*")) }
+                            .onFailure { statusBanner = "No file picker available on device." }
+                    }) {
                         Text("Import CSV", fontSize = 12.sp, color = cs.onSurfaceVariant)
                     }
                     TextButton(onClick = { backupExporter.launch("lazyflow-vault.lfvault") }) {

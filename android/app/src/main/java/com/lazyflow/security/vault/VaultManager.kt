@@ -93,12 +93,74 @@ class VaultManager(private val context: Context) {
             val bytes = runCatching { vaultFile.readBytes() }
                 .getOrElse { return@withContext Result.failure(it) }
             NativeVault.unlockVault(bytes, masterPassphrase).map { entries ->
-                cachedEntries = entries
+                val pending = drainPendingAutofillEntries()
+                val merged = if (pending.isNotEmpty()) {
+                    (entries + pending).distinctBy { "${it.url}|${it.packageName}|${it.username}" }
+                } else entries
+                cachedEntries = merged
                 activePassphrase = masterPassphrase
                 lastUnlockMs = System.currentTimeMillis()
-                entries
+                if (pending.isNotEmpty()) {
+                    NativeVault.sealVault(merged, masterPassphrase).onSuccess { writeAtomic(it) }
+                }
+                merged
             }
         }
+
+    fun saveAutofillEntryNow(entry: VaultEntry): Boolean {
+        val pass = activePassphrase ?: return false
+        val current = cachedEntries ?: emptyList()
+        val updated = (current.filterNot {
+            it.url.isNotBlank() && it.url == entry.url && it.username == entry.username
+        } + entry)
+        return NativeVault.sealVault(updated, pass).map { bytes ->
+            writeAtomic(bytes)
+            cachedEntries = updated
+            lastUnlockMs = System.currentTimeMillis()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun queuePendingAutofillEntry(entry: VaultEntry) {
+        val raw = prefs.getString("pending_autofill", "[]") ?: "[]"
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            arr.put(org.json.JSONObject().apply {
+                put("id", entry.id)
+                put("title", entry.title)
+                put("url", entry.url)
+                put("package_name", entry.packageName)
+                put("username", entry.username)
+                put("password", entry.password)
+                put("entry_type", "password")
+            })
+            prefs.edit().putString("pending_autofill", arr.toString()).apply()
+        }
+    }
+
+    private fun drainPendingAutofillEntries(): List<VaultEntry> {
+        val raw = prefs.getString("pending_autofill", null) ?: return emptyList()
+        prefs.edit().remove("pending_autofill").apply()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        VaultEntry(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            url = o.optString("url"),
+                            packageName = o.optString("package_name"),
+                            username = o.optString("username"),
+                            password = o.optString("password"),
+                            entryType = "password"
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 
     fun getBiometricPassphrase(): String? {
         val enc = prefs.getString("bio_pass_ct", null) ?: return null
