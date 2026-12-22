@@ -129,5 +129,12 @@
                 android:name="android.autofill"
                 android:resource="@xml/autofill_service_config" />
         </service>
+
+        <!-- Chrome-style editable Save password / Save passkey bottom sheet -->
+        <activity
+            android:name=".vault.SavePasswordActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>
