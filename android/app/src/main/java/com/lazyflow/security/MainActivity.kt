@@ -125,9 +125,13 @@ import com.lazyflow.security.ui.components.SlidingNavBar
 import com.lazyflow.security.ui.components.SpringPillButton
 import com.lazyflow.security.ui.components.SpringTonalButton
 import com.lazyflow.security.ui.components.StaggerItem
+import com.lazyflow.security.ui.components.UpdateDialog
 import com.lazyflow.security.ui.components.VerdictChip
 import com.lazyflow.security.ui.components.VisibleSwitch
 import com.lazyflow.security.ui.components.formatBytes
+import com.lazyflow.security.update.AppUpdater
+import com.lazyflow.security.update.ReleaseInfo
+import com.lazyflow.security.update.UpdateDownloadState
 import com.lazyflow.security.ui.onboarding.OnboardingFlow
 import com.lazyflow.security.ui.onboarding.PermissionStates
 import com.lazyflow.security.ui.theme.LazyFlowTheme
@@ -313,7 +317,22 @@ private fun LazyFlowApp(
     var liveFeedDomains by remember { mutableIntStateOf(FeedUpdater.loadCachedFeeds(context)) }
     var isUpdatingFeeds by remember { mutableStateOf(false) }
     var feedStatusText by remember { mutableStateOf("") }
+    var pendingRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var pendingReleaseIsNewer by remember { mutableStateOf(false) }
+    var updateDownloadState by remember { mutableStateOf(UpdateDownloadState()) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf("") }
     var dnsBlocks by remember { mutableStateOf(store.getDnsBlocks()) }
+
+    // Silent one-shot GitHub update check on app launch (zero telemetry).
+    LaunchedEffect(Unit) {
+        val res = AppUpdater.fetchLatestRelease(BuildConfig.VERSION_NAME, onlyIfNewer = true)
+        res.getOrNull()?.let { rel ->
+            pendingRelease = rel
+            pendingReleaseIsNewer = true
+            updateDownloadState = UpdateDownloadState()
+        }
+    }
     var quarantine by remember { mutableStateOf(store.getQuarantine()) }
     var allowlist by remember { mutableStateOf(store.getAllowlist()) }
     var minerVerdict by remember { mutableStateOf(scanner.sampleMinerTelemetry()) }
@@ -481,6 +500,29 @@ private fun LazyFlowApp(
     }
 
     val cs = MaterialTheme.colorScheme
+    val showRel = pendingRelease
+    if (showRel != null) {
+        UpdateDialog(
+            currentVersion = BuildConfig.VERSION_NAME,
+            release = showRel,
+            isUpdateAvailable = pendingReleaseIsNewer,
+            downloadState = updateDownloadState,
+            onUpdateNow = {
+                scope.launch {
+                    AppUpdater.downloadAndInstallApk(context, showRel) { st ->
+                        updateDownloadState = st
+                    }
+                }
+            },
+            onViewOnGitHub = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(showRel.htmlUrl)))
+                }
+            },
+            onDismiss = { pendingRelease = null }
+        )
+    }
+
     Scaffold(
         containerColor = cs.background,
         topBar = {
@@ -684,6 +726,52 @@ private fun LazyFlowApp(
                         }
                     },
                     isBatteryUnrestricted = PermissionHelper.isBatteryUnrestricted(context),
+                    isCheckingUpdate = isCheckingUpdate,
+                    updateStatusText = updateStatusText,
+                    onCheckUpdates = {
+                        if (!isCheckingUpdate) {
+                            isCheckingUpdate = true
+                            updateStatusText = "Checking GitHub releases..."
+                            scope.launch {
+                                val res = AppUpdater.fetchLatestRelease(BuildConfig.VERSION_NAME, onlyIfNewer = true)
+                                res.onSuccess { rel ->
+                                    if (rel != null) {
+                                        pendingRelease = rel
+                                        pendingReleaseIsNewer = true
+                                        updateDownloadState = UpdateDownloadState()
+                                        updateStatusText = "Update available: ${rel.tagName}"
+                                    } else {
+                                        updateStatusText = "You are on the latest version (v${BuildConfig.VERSION_NAME})."
+                                    }
+                                }.onFailure { err ->
+                                    updateStatusText = err.message ?: "Update check failed."
+                                }
+                                isCheckingUpdate = false
+                            }
+                        }
+                    },
+                    onViewChangelog = {
+                        if (!isCheckingUpdate) {
+                            isCheckingUpdate = true
+                            updateStatusText = "Loading changelog..."
+                            scope.launch {
+                                val res = AppUpdater.fetchLatestRelease(BuildConfig.VERSION_NAME, onlyIfNewer = false)
+                                res.onSuccess { rel ->
+                                    if (rel != null) {
+                                        pendingRelease = rel
+                                        pendingReleaseIsNewer = AppUpdater.isNewerVersion(rel.versionName, BuildConfig.VERSION_NAME)
+                                        updateDownloadState = UpdateDownloadState()
+                                        updateStatusText = "Showing ${rel.tagName} release notes"
+                                    } else {
+                                        updateStatusText = "No published release notes yet."
+                                    }
+                                }.onFailure { err ->
+                                    updateStatusText = err.message ?: "Could not load changelog."
+                                }
+                                isCheckingUpdate = false
+                            }
+                        }
+                    },
                     onRunDnsBenchmark = {
                         if (!isBenchmarkingDns) {
                             isBenchmarkingDns = true
@@ -1376,6 +1464,10 @@ private fun SettingsScreen(
     onUpdateFeeds: () -> Unit,
     onOpenBatteryOpt: () -> Unit,
     isBatteryUnrestricted: Boolean,
+    isCheckingUpdate: Boolean,
+    updateStatusText: String,
+    onCheckUpdates: () -> Unit,
+    onViewChangelog: () -> Unit,
     onRunDnsBenchmark: () -> Unit,
     autoRejectCookies: Boolean,
     onToggleAutoRejectCookies: (Boolean) -> Unit,
@@ -1788,7 +1880,7 @@ private fun SettingsScreen(
             }
         }
 
-        // Honest Android boundaries & Attribution
+        // Honest Android boundaries & Attribution + In-App Updater & Changelog Viewer
         item {
             Column(
                 modifier = Modifier
@@ -1796,12 +1888,32 @@ private fun SettingsScreen(
                     .clip(RoundedCornerShape(LfBrand.RadiusCard))
                     .background(cs.surface)
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Rounded.Info, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
-                    Text("About & OS boundaries", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                    Text("Updates & changelog", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                 }
+                Text(
+                    if (updateStatusText.isNotBlank()) updateStatusText
+                    else "Installed: v${BuildConfig.VERSION_NAME} · Pulls official releases & Markdown changelog from GitHub.",
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SpringPillButton(
+                        text = if (isCheckingUpdate) "Checking..." else "Check updates",
+                        onClick = onCheckUpdates,
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SpringTonalButton(
+                        text = "Changelog",
+                        onClick = onViewChangelog,
+                        enabled = !isCheckingUpdate
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
                 Text(
                     "Non-rooted Android sandboxes prevent any antivirus from inspecting other apps' private /data/data storage or removing kernel rootkits. No tool guarantees 100% detection.",
                     color = cs.onSurfaceVariant,
