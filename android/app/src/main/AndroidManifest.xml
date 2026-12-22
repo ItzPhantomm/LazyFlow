@@ -115,5 +115,19 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Zero-knowledge Password Manager AutofillService (Android 8.0+ / Android 13+) -->
+        <service
+            android:name=".vault.LazyFlowAutofillService"
+            android:exported="true"
+            android:label="LazyFlow Passwords"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service_config" />
+        </service>
     </application>
 </manifest>

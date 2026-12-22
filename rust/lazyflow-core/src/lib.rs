@@ -7,6 +7,7 @@ pub mod miner;
 pub mod scam;
 pub mod signatures;
 pub mod types;
+pub mod vault;
 
 use std::time::Instant;
 
@@ -278,6 +279,117 @@ mod android_jni {
         to_jstring(&mut env, json)
     }
 
+    // ---------- Password Vault JNI Exports ----------
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeSealVault(
+        mut env: JNIEnv,
+        _cls: JClass,
+        vault_json: JString,
+        passphrase: JString,
+    ) -> jstring {
+        let json: String = env.get_string(&vault_json).map(|s| s.into()).unwrap_or_default();
+        let pass: String = env.get_string(&passphrase).map(|s| s.into()).unwrap_or_default();
+        let out = match crate::vault::seal_vault(&json, &pass) {
+            Ok(bytes) => format!(r#"{{"ok":true,"hex":"{}"}}"#, hex::encode(bytes)),
+            Err(e) => format!(r#"{{"ok":false,"error":"{}"}}"#, e.replace('"', "'")),
+        };
+        to_jstring(&mut env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeUnlockVault(
+        mut env: JNIEnv,
+        _cls: JClass,
+        envelope_hex: JString,
+        passphrase: JString,
+    ) -> jstring {
+        let hex_str: String = env.get_string(&envelope_hex).map(|s| s.into()).unwrap_or_default();
+        let pass: String = env.get_string(&passphrase).map(|s| s.into()).unwrap_or_default();
+        let out = match hex::decode(hex_str.trim())
+            .map_err(|_| "Corrupted vault encoding.".to_string())
+            .and_then(|bytes| crate::vault::unlock_vault(&bytes, &pass))
+        {
+            Ok(json) => {
+                let escaped = serde_json::to_string(&json).unwrap_or_else(|_| "\"\"".into());
+                format!(r#"{{"ok":true,"data":{escaped}}}"#)
+            }
+            Err(e) => format!(r#"{{"ok":false,"error":"{}"}}"#, e.replace('"', "'")),
+        };
+        to_jstring(&mut env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeGeneratePassword(
+        mut env: JNIEnv,
+        _cls: JClass,
+        length: jni::sys::jint,
+        upper: jboolean,
+        lower: jboolean,
+        digits: jboolean,
+        symbols: jboolean,
+    ) -> jstring {
+        let pw = crate::vault::generate_password(
+            length.max(8) as usize,
+            upper == JNI_TRUE,
+            lower == JNI_TRUE,
+            digits == JNI_TRUE,
+            symbols == JNI_TRUE,
+        );
+        to_jstring(&mut env, pw)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeGeneratePassphrase(
+        mut env: JNIEnv,
+        _cls: JClass,
+        words: jni::sys::jint,
+        separator: JString,
+    ) -> jstring {
+        let sep: String = env.get_string(&separator).map(|s| s.into()).unwrap_or_else(|_| "-".into());
+        to_jstring(&mut env, crate::vault::generate_passphrase(words.max(3) as usize, &sep))
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeComputeTotp(
+        mut env: JNIEnv,
+        _cls: JClass,
+        secret: JString,
+        unix_secs: jni::sys::jlong,
+    ) -> jstring {
+        let raw: String = env.get_string(&secret).map(|s| s.into()).unwrap_or_default();
+        let out = match crate::vault::compute_totp(&raw, unix_secs.max(0) as u64) {
+            Ok(t) => serde_json::to_string(&t).unwrap_or_else(|_| "{}".into()),
+            Err(e) => format!(r#"{{"error":"{}"}}"#, e.replace('"', "'")),
+        };
+        to_jstring(&mut env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeAuditVault(
+        mut env: JNIEnv,
+        _cls: JClass,
+        vault_json: JString,
+    ) -> jstring {
+        let raw: String = env.get_string(&vault_json).map(|s| s.into()).unwrap_or_default();
+        let out = match crate::vault::audit_vault(&raw) {
+            Ok(r) => serde_json::to_string(&r).unwrap_or_else(|_| "{}".into()),
+            Err(e) => format!(r#"{{"error":"{}"}}"#, e.replace('"', "'")),
+        };
+        to_jstring(&mut env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeHibpHash(
+        mut env: JNIEnv,
+        _cls: JClass,
+        password: JString,
+    ) -> jstring {
+        let raw: String = env.get_string(&password).map(|s| s.into()).unwrap_or_default();
+        let (prefix, suffix) = crate::vault::hibp_sha1_split(&raw);
+        let out = format!(r#"{{"prefix":"{prefix}","suffix":"{suffix}"}}"#);
+        to_jstring(&mut env, out)
+    }
+
     #[no_mangle]
     pub extern "system" fn Java_com_lazyflow_security_core_NativeEngine_nativeEvaluateMinerJson(
         mut env: JNIEnv,
@@ -390,6 +502,43 @@ mod tests {
     fn detects_scam_sms_text() {
         let v = scam::analyze_scam_text("Urgent: your account suspended, send me your OTP and seed phrase now!");
         assert_eq!(v.level, VerdictLevel::HighRisk);
+    }
+
+    #[test]
+    fn vault_seal_unlock_and_tamper_reject() {
+        let json = r#"{"entries":[{"id":"1","title":"GitHub","url":"https://github.com","username":"me","password":"Correct!Horse99"}]}"#;
+        let mut sealed = vault::seal_vault(json, "master-key-1234").unwrap();
+        let opened = vault::unlock_vault(&sealed, "master-key-1234").unwrap();
+        assert_eq!(opened, json);
+        assert!(vault::unlock_vault(&sealed, "wrong-pass").is_err());
+        let last = sealed.len() - 1;
+        sealed[last] ^= 0xFF;
+        assert!(vault::unlock_vault(&sealed, "master-key-1234").is_err());
+    }
+
+    #[test]
+    fn vault_totp_generator_checkup_and_hibp() {
+        // RFC 6238-style Base32 secret "JBSWY3DPEHPK3PXP"
+        let t = vault::compute_totp("JBSWY3DPEHPK3PXP", 1700000000).unwrap();
+        assert_eq!(t.code.len(), 6);
+        assert!(t.remaining_secs >= 1 && t.remaining_secs <= 30);
+
+        let pw = vault::generate_password(18, true, true, true, true);
+        assert_eq!(pw.len(), 18);
+        assert!(vault::password_strength_score(&pw) >= 75);
+
+        let (p, s) = vault::hibp_sha1_split("password");
+        assert_eq!(p, "5BAA6");
+        assert_eq!(s.len(), 35);
+
+        let report = vault::audit_vault(
+            r#"{"entries":[
+                {"id":"1","title":"A","url":"","username":"a","password":"password","entry_type":"password"},
+                {"id":"2","title":"B","url":"","username":"b","password":"password","entry_type":"password"}
+            ]}"#,
+        ).unwrap();
+        assert_eq!(report.weak_count, 2);
+        assert_eq!(report.reused_count, 2);
     }
 
     #[test]

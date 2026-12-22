@@ -10,7 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -134,6 +134,7 @@ import com.lazyflow.security.update.ReleaseInfo
 import com.lazyflow.security.update.UpdateDownloadState
 import com.lazyflow.security.ui.onboarding.OnboardingFlow
 import com.lazyflow.security.ui.onboarding.PermissionStates
+import com.lazyflow.security.ui.screens.PasswordVaultScreen
 import com.lazyflow.security.ui.theme.LazyFlowTheme
 import com.lazyflow.security.ui.theme.LfBrand
 import com.lazyflow.security.vpn.LocalDnsShieldService
@@ -142,7 +143,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -279,12 +280,13 @@ private fun LazyFlowApp(
         listOf(
             "Home" to Icons.Rounded.Home,
             "Scan" to Icons.Rounded.Radar,
-            "Scam" to Icons.Rounded.Link,
+            "Vault" to Icons.Rounded.Lock,
             "Settings" to Icons.Rounded.Settings
         )
     }
 
     var activeIndex by remember { mutableIntStateOf(0) }
+    var scanSubTab by remember { mutableIntStateOf(0) } // 0 = Apps & Files, 1 = Scam & Links
     var isScanning by remember { mutableStateOf(false) }
     var scanProgress by remember { mutableFloatStateOf(0f) }
     var scanLabel by remember { mutableStateOf("") }
@@ -608,47 +610,91 @@ private fun LazyFlowApp(
                     onPickFile = { filePicker.launch(arrayOf("*/*")) },
                     onToggleVpn = ::toggleVpn,
                     onOpenSettings = { activeIndex = 3 },
-                    onOpenScam = { activeIndex = 2 }
+                    onOpenScam = { scanSubTab = 1; activeIndex = 1 }
                 )
-                1 -> ScanScreen(
-                    isScanning = isScanning,
-                    progress = scanProgress,
-                    scanLabel = scanLabel,
-                    includeSystemApps = includeSystemApps,
-                    onToggleSystemApps = { includeSystemApps = it },
-                    results = scanResults,
-                    fileResult = fileResult,
-                    allFilesReport = allFilesReport,
-                    onStartScan = ::startAppScan,
-                    onStartAllFilesScan = ::startAllFilesScan,
-                    allFilesGranted = perms.allFilesGranted,
-                    onPickFile = { filePicker.launch(arrayOf("*/*")) },
-                    onAllowlist = { pkg ->
-                        store.addAllowlist(pkg)
-                        store.logEvent("Trusted $pkg", "Added to allowlist", "clean")
-                        scanResults = scanResults.map { if (it.target == pkg) it.copy(level = "clean", score = 0f, signals = emptyList()) else it }
-                        refreshTick++
-                    },
-                    onOpenAppInfo = { pkg ->
-                        runCatching {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$pkg") })
-                        }
-                    },
-                    onPromptUninstall = { pkg ->
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_DELETE).apply { data = Uri.parse("package:$pkg") })
-                        }
-                    },
-                    onQuarantineFile = { v, bytes ->
-                        if (bytes != null) {
-                            store.quarantineBytesCopy(v.displayLabel, bytes, v.sha256 ?: "unknown", v.summary, v.score)
-                            refreshTick++
+                1 -> Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LfBrand.ScreenPad, vertical = 4.dp)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainer)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(0 to "Apps & Files", 1 to "Scam & Links").forEach { (id, label) ->
+                            val sel = scanSubTab == id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (sel) cs.primary else Color.Transparent)
+                                    .clickable { scanSubTab = id }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (sel) cs.onPrimary else cs.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
-                )
-                2 -> ScamScreen(
-                    adBlockEnabled = adBlockEnabled,
-                    sponsorBlockEnabled = sponsorBlockEnabled,
+                    AnimatedContent(
+                        targetState = scanSubTab,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "scanSubSlide",
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) { sub ->
+                        if (sub == 0) {
+                            ScanScreen(
+                                isScanning = isScanning,
+                                progress = scanProgress,
+                                scanLabel = scanLabel,
+                                includeSystemApps = includeSystemApps,
+                                onToggleSystemApps = { includeSystemApps = it },
+                                results = scanResults,
+                                fileResult = fileResult,
+                                allFilesReport = allFilesReport,
+                                onStartScan = ::startAppScan,
+                                onStartAllFilesScan = ::startAllFilesScan,
+                                allFilesGranted = perms.allFilesGranted,
+                                onPickFile = { filePicker.launch(arrayOf("*/*")) },
+                                onAllowlist = { pkg ->
+                                    store.addAllowlist(pkg)
+                                    store.logEvent("Trusted $pkg", "Added to allowlist", "clean")
+                                    scanResults = scanResults.map { if (it.target == pkg) it.copy(level = "clean", score = 0f, signals = emptyList()) else it }
+                                    refreshTick++
+                                },
+                                onOpenAppInfo = { pkg ->
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$pkg") })
+                                    }
+                                },
+                                onPromptUninstall = { pkg ->
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_DELETE).apply { data = Uri.parse("package:$pkg") })
+                                    }
+                                },
+                                onQuarantineFile = { v, bytes ->
+                                    if (bytes != null) {
+                                        store.quarantineBytesCopy(v.displayLabel, bytes, v.sha256 ?: "unknown", v.summary, v.score)
+                                        refreshTick++
+                                    }
+                                }
+                            )
+                        } else {
+                            ScamScreen(
+                                adBlockEnabled = adBlockEnabled,
+                                sponsorBlockEnabled = sponsorBlockEnabled,
+                                onLogEvent = { t, s, l -> store.logEvent(t, s, l); refreshTick++ }
+                            )
+                        }
+                    }
+                }
+                2 -> PasswordVaultScreen(
                     onLogEvent = { t, s, l -> store.logEvent(t, s, l); refreshTick++ }
                 )
                 3 -> SettingsScreen(

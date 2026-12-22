@@ -1,1 +1,2 @@
 -keep class com.lazyflow.security.core.NativeEngine { *; }
+-keep class com.lazyflow.security.core.NativeVault { *; }

@@ -1,0 +1,807 @@
+package com.lazyflow.security.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.lazyflow.security.core.NativeVault
+import com.lazyflow.security.core.VaultCheckupReport
+import com.lazyflow.security.core.VaultEntry
+import com.lazyflow.security.ui.components.SpringPillButton
+import com.lazyflow.security.ui.components.SpringTonalButton
+import com.lazyflow.security.ui.components.StaggerItem
+import com.lazyflow.security.ui.components.VerdictChip
+import com.lazyflow.security.ui.theme.LfBrand
+import com.lazyflow.security.vault.VaultManager
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/**
+ * Google Password Manager–style zero-knowledge vault screen.
+ * Compatible with Android 8.0+ (including Android 13) with BiometricPrompt,
+ * AutofillService, TOTP 2FA, Password Checkup + opt-in HIBP k-anonymity,
+ * Passkey vault records, CSV import, and encrypted `.lfvault` backup.
+ */
+@Composable
+fun PasswordVaultScreen(
+    onLogEvent: (String, String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val scope = rememberCoroutineScope()
+    val vault = remember { VaultManager(context) }
+
+    var hasVault by remember { mutableStateOf(vault.hasVault()) }
+    var unlocked by remember { mutableStateOf(VaultManager.isUnlocked()) }
+    var entries by remember { mutableStateOf(VaultManager.cachedEntries ?: emptyList()) }
+    var masterInput by remember { mutableStateOf("") }
+    var confirmInput by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf("all") } // "all" | "password" | "passkey" | "checkup"
+    var showAddDialog by remember { mutableStateOf(false) }
+    var showGenerator by remember { mutableStateOf(false) }
+    var addPasskeyMode by remember { mutableStateOf(false) }
+    var statusBanner by remember { mutableStateOf("") }
+    var hibpBreaches by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var isCheckingHibp by remember { mutableStateOf(false) }
+    var tickSecs by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+
+    // Live 1-second ticker for RFC 6238 TOTP 2FA countdown
+    LaunchedEffect(unlocked) {
+        while (unlocked) {
+            tickSecs = System.currentTimeMillis() / 1000L
+            delay(1000L)
+        }
+    }
+
+    val checkup: VaultCheckupReport = remember(entries) {
+        NativeVault.auditVault(entries)
+    }
+
+    val csvImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null && unlocked) {
+            scope.launch {
+                val text = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (!text.isNullOrBlank()) {
+                    val imported = vault.parseCsvImport(text)
+                    if (imported.isNotEmpty()) {
+                        val merged = (entries + imported).distinctBy { "${it.title}|${it.url}|${it.username}" }
+                        vault.saveEntries(merged).onSuccess {
+                            entries = merged
+                            statusBanner = "Imported ${imported.size} login(s) locally."
+                            onLogEvent("Vault CSV import", "${imported.size} logins imported", "clean")
+                        }
+                    } else {
+                        statusBanner = "No valid logins found in CSV."
+                    }
+                }
+            }
+        }
+    }
+
+    val backupExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        if (uri != null) {
+            val bytes = vault.exportEncryptedBytes()
+            if (bytes != null) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    statusBanner = "Encrypted .lfvault backup saved."
+                    onLogEvent("Vault backup exported", "Saved encrypted LFV1 archive", "clean")
+                }.onFailure {
+                    statusBanner = "Backup failed: ${it.message}"
+                }
+            }
+        }
+    }
+
+    fun launchBiometricUnlock() {
+        if (activity == null) return
+        val pass = vault.getBiometricPassphrase() ?: run {
+            authError = "Unlock once with master passphrase to enable biometrics."
+            return
+        }
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock LazyFlow Vault")
+            .setSubtitle("Verify your identity to access passwords")
+            .setNegativeButtonText("Use passphrase")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            .build()
+        val prompt = BiometricPrompt(
+            activity,
+            ContextCompat.getMainExecutor(context),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    scope.launch {
+                        isBusy = true
+                        vault.unlockWithPassphrase(pass).onSuccess { list ->
+                            entries = list
+                            unlocked = true
+                            authError = ""
+                        }.onFailure {
+                            authError = it.message ?: "Unlock failed."
+                        }
+                        isBusy = false
+                    }
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON && errorCode != BiometricPrompt.ERROR_USER_CANCELED) {
+                        authError = errString.toString()
+                    }
+                }
+            }
+        )
+        prompt.authenticate(promptInfo)
+    }
+
+    val cs = MaterialTheme.colorScheme
+
+    if (!unlocked) {
+        // ---------- Lock / Create Vault Screen ----------
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = LfBrand.ScreenPad, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                StaggerItem(0) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(LfBrand.RadiusHero))
+                            .background(cs.surface)
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(62.dp).clip(CircleShape).background(cs.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = cs.primary, modifier = Modifier.size(30.dp))
+                        }
+                        Text(
+                            text = if (hasVault) "Unlock Password Vault" else "Create Password Vault",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = cs.onSurface
+                        )
+                        Text(
+                            text = if (hasVault)
+                                "Zero-knowledge Argon2id + XChaCha20-Poly1305 vault. Works offline on Android 13+ with anti-phishing Autofill."
+                            else
+                                "Pick a strong master passphrase. Zero cloud storage — only your key can decrypt this vault.",
+                            color = cs.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                        OutlinedTextField(
+                            value = masterInput,
+                            onValueChange = { masterInput = it; authError = "" },
+                            label = { Text("Master passphrase") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(LfBrand.RadiusInner),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = cs.primary,
+                                unfocusedBorderColor = cs.outline
+                            )
+                        )
+                        if (!hasVault) {
+                            OutlinedTextField(
+                                value = confirmInput,
+                                onValueChange = { confirmInput = it; authError = "" },
+                                label = { Text("Confirm master passphrase") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(LfBrand.RadiusInner),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = cs.primary,
+                                    unfocusedBorderColor = cs.outline
+                                )
+                            )
+                        }
+                        if (authError.isNotBlank()) {
+                            Text(authError, color = LfBrand.Danger, fontSize = 12.sp)
+                        }
+                        SpringPillButton(
+                            text = when {
+                                isBusy -> "Decrypting..."
+                                hasVault -> "Unlock vault"
+                                else -> "Create encrypted vault"
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                if (!hasVault) {
+                                    if (masterInput.length < 6) {
+                                        authError = "Use at least 6 characters for your master passphrase."
+                                        return@SpringPillButton
+                                    }
+                                    if (masterInput != confirmInput) {
+                                        authError = "Passphrases do not match."
+                                        return@SpringPillButton
+                                    }
+                                    scope.launch {
+                                        isBusy = true
+                                        vault.createVault(masterInput, enableBiometric = true).onSuccess { list ->
+                                            entries = list
+                                            hasVault = true
+                                            unlocked = true
+                                            masterInput = ""
+                                            confirmInput = ""
+                                            onLogEvent("Vault created", "Argon2id + XChaCha20-Poly1305 active", "clean")
+                                        }.onFailure { authError = it.message ?: "Could not create vault." }
+                                        isBusy = false
+                                    }
+                                } else {
+                                    scope.launch {
+                                        isBusy = true
+                                        vault.unlockWithPassphrase(masterInput).onSuccess { list ->
+                                            entries = list
+                                            unlocked = true
+                                            masterInput = ""
+                                            if (!vault.isBiometricEnabled()) {
+                                                vault.saveWrappedPassphrase(masterInput)
+                                            }
+                                        }.onFailure { authError = it.message ?: "Wrong passphrase." }
+                                        isBusy = false
+                                    }
+                                }
+                            }
+                        )
+                        if (hasVault && vault.isBiometricEnabled()) {
+                            SpringTonalButton(
+                                text = "Unlock with biometrics",
+                                icon = Icons.Rounded.Fingerprint,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = ::launchBiometricUnlock
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // ---------- Unlocked Vault Screen ----------
+    val filtered = entries.filter { e ->
+        val matchesType = when (activeFilter) {
+            "password" -> e.entryType == "password"
+            "passkey" -> e.entryType == "passkey"
+            "checkup" -> checkup.findings.any { it.entryId == e.id } || hibpBreaches.containsKey(e.id)
+            else -> true
+        }
+        val q = searchQuery.trim().lowercase()
+        val matchesSearch = q.isEmpty() ||
+            e.title.lowercase().contains(q) ||
+            e.username.lowercase().contains(q) ||
+            e.url.lowercase().contains(q)
+        matchesType && matchesSearch
+    }.sortedBy { it.title.lowercase() }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = LfBrand.ScreenPad, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Password Checkup Hero Card (Google Password Manager style)
+        item {
+            StaggerItem(0) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(LfBrand.RadiusHero))
+                        .background(cs.surface)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Password Vault", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
+                            Text(
+                                "${checkup.totalEntries} saved · ${checkup.passkeyCount} passkeys · Health ${checkup.score}/100",
+                                color = cs.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = {
+                            VaultManager.lockSession()
+                            unlocked = false
+                            entries = emptyList()
+                        }) {
+                            Icon(Icons.Rounded.Lock, contentDescription = "Lock vault", tint = cs.onSurfaceVariant)
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { (checkup.score / 100f).coerceIn(0.05f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(7.dp),
+                        color = when {
+                            checkup.score >= 80 -> LfBrand.Safe
+                            checkup.score >= 55 -> LfBrand.Caution
+                            else -> LfBrand.Danger
+                        },
+                        trackColor = cs.surfaceContainerHigh,
+                        strokeCap = StrokeCap.Round
+                    )
+                    Text(
+                        "${checkup.weakCount} weak · ${checkup.reusedCount} reused · ${hibpBreaches.size} breached (HIBP)",
+                        color = cs.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        SpringPillButton(
+                            text = "Add login",
+                            icon = Icons.Rounded.Add,
+                            modifier = Modifier.weight(1f),
+                            onClick = { addPasskeyMode = false; showAddDialog = true }
+                        )
+                        SpringTonalButton(
+                            text = "Passkey",
+                            icon = Icons.Rounded.Key,
+                            onClick = { addPasskeyMode = true; showAddDialog = true }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = { showGenerator = true }) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Generator", fontSize = 12.sp)
+                        }
+                        TextButton(
+                            enabled = !isCheckingHibp,
+                            onClick = {
+                                isCheckingHibp = true
+                                statusBanner = "Checking breaches via k-anonymity..."
+                                scope.launch {
+                                    val found = vault.checkHibpBreaches(entries)
+                                    hibpBreaches = found
+                                    statusBanner = if (found.isEmpty()) "0 breached passwords found." else "${found.size} breached password(s) flagged!"
+                                    isCheckingHibp = false
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isCheckingHibp) "Checking..." else "Breach check", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (statusBanner.isNotBlank()) {
+            item {
+                Text(statusBanner, color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 6.dp))
+            }
+        }
+
+        // Search + Filter Chips + Autofill / Backup bar
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search sites, apps, or emails") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(LfBrand.RadiusInner),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = cs.primary,
+                        unfocusedBorderColor = cs.outlineVariant,
+                        focusedContainerColor = cs.surface,
+                        unfocusedContainerColor = cs.surface
+                    )
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("all" to "All", "password" to "Passwords", "passkey" to "Passkeys", "checkup" to "Issues").forEach { (id, lbl) ->
+                        FilterChip(
+                            selected = activeFilter == id,
+                            onClick = { activeFilter = id },
+                            label = { Text(lbl, fontSize = 12.sp) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                })
+                            }
+                        }
+                    }) { Text("Set Autofill", fontSize = 12.sp, color = cs.primary) }
+                    TextButton(onClick = { csvImporter.launch(arrayOf("text/*", "text/csv", "*/*")) }) {
+                        Text("Import CSV", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { backupExporter.launch("lazyflow-vault.lfvault") }) {
+                        Text("Backup", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(LfBrand.RadiusCard)).background(cs.surface).padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Rounded.Password, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text("No entries here yet", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Tap Add login, Passkey, or Import CSV from Google/Chrome/Bitwarden.", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                }
+            }
+        } else {
+            items(filtered, key = { it.id }) { entry ->
+                VaultEntryCard(
+                    entry = entry,
+                    tickSecs = tickSecs,
+                    breachCount = hibpBreaches[entry.id],
+                    hasIssue = checkup.findings.any { it.entryId == entry.id },
+                    onCopy = { label, value ->
+                        vault.copySensitive(label, value)
+                        statusBanner = "$label copied (auto-clears in 30s)"
+                    },
+                    onDelete = {
+                        scope.launch {
+                            val next = entries.filterNot { it.id == entry.id }
+                            vault.saveEntries(next).onSuccess {
+                                entries = next
+                                statusBanner = "Removed ${entry.title}"
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        item {
+            Text(
+                "Android 13+ compatible: BiometricPrompt, AutofillService (with anti-phishing refusal), TOTP 2FA, k-anonymity breach check, sensitive clipboard auto-clear, and local passkey records. System-wide browser passkey sync requires Android 14+ Credential Provider.",
+                color = cs.onSurfaceVariant,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+            )
+        }
+    }
+
+    if (showAddDialog) {
+        AddEntryDialog(
+            isPasskey = addPasskeyMode,
+            onDismiss = { showAddDialog = false },
+            onSave = { newEntry ->
+                showAddDialog = false
+                scope.launch {
+                    val next = entries + newEntry
+                    vault.saveEntries(next).onSuccess {
+                        entries = next
+                        statusBanner = "Saved ${newEntry.title} encrypted."
+                    }
+                }
+            },
+            vault = vault
+        )
+    }
+
+    if (showGenerator) {
+        GeneratorDialog(
+            onDismiss = { showGenerator = false },
+            onCopy = { pw ->
+                vault.copySensitive("Generated password", pw)
+                statusBanner = "Generated password copied (auto-clears in 30s)"
+                showGenerator = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun VaultEntryCard(
+    entry: VaultEntry,
+    tickSecs: Long,
+    breachCount: Int?,
+    hasIssue: Boolean,
+    onCopy: (String, String) -> Unit,
+    onDelete: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    var expanded by remember(entry.id) { mutableStateOf(false) }
+    var revealPw by remember(entry.id) { mutableStateOf(false) }
+    val chev by animateFloatAsState(if (expanded) 180f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "vchev")
+    val totp = remember(entry.totpSecret, tickSecs / 1L) {
+        if (entry.totpSecret.isNotBlank()) NativeVault.computeTotp(entry.totpSecret, tickSecs) else null
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(stiffness = Spring.StiffnessMedium))
+            .clip(RoundedCornerShape(LfBrand.RadiusCard))
+            .background(cs.surface)
+            .clickable { expanded = !expanded }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(38.dp).clip(CircleShape).background(if (entry.entryType == "passkey") cs.secondaryContainer else cs.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                if (entry.entryType == "passkey") {
+                    Icon(Icons.Rounded.Key, contentDescription = null, tint = cs.onSecondaryContainer, modifier = Modifier.size(19.dp))
+                } else {
+                    Text(
+                        entry.title.take(1).uppercase().ifBlank { "?" },
+                        color = cs.onPrimaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(entry.title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    entry.username.ifBlank { entry.passkeyRpId.ifBlank { entry.url } },
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (breachCount != null) VerdictChip("high_risk")
+            else if (hasIssue) VerdictChip("caution")
+            else if (entry.entryType == "passkey") VerdictChip("clean")
+            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp).rotate(chev))
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (entry.url.isNotBlank()) {
+                    Text(entry.url, color = cs.onSurfaceVariant, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                }
+                if (entry.entryType == "passkey") {
+                    Text("Passkey RP: ${entry.passkeyRpId}", color = cs.onSurface, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text("Credential ID: ${entry.passkeyCredId.take(24)}…", color = cs.onSurfaceVariant, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (revealPw) entry.password else "•".repeat(entry.password.length.coerceIn(8, 16)),
+                            color = cs.onSurface,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { revealPw = !revealPw }) {
+                            Icon(if (revealPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { onCopy("Password", entry.password) }) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy password", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (totp != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(LfBrand.RadiusInner)).background(cs.surfaceContainer).padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("2FA: ${totp.code}", style = TextStyle(color = cs.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
+                            Text("${totp.remainingSecs}s", style = TextStyle(color = cs.onSurfaceVariant, fontSize = 12.sp, fontFeatureSettings = "tnum"))
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy 2FA", modifier = Modifier.size(16.dp).clickable { onCopy("2FA Code", totp.code) })
+                        }
+                    }
+                }
+                if (breachCount != null) {
+                    Text("HIBP alert: appeared in $breachCount known breach(es). Change this password immediately.", color = LfBrand.Danger, fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (entry.username.isNotBlank()) {
+                        TextButton(onClick = { onCopy("Username", entry.username) }) { Text("Copy user", fontSize = 12.sp) }
+                    }
+                    TextButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = LfBrand.Danger, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Delete", color = LfBrand.Danger, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddEntryDialog(
+    isPasskey: Boolean,
+    vault: VaultManager,
+    onDismiss: () -> Unit,
+    onSave: (VaultEntry) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var totp by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isPasskey) "New Passkey Record" else "Add Login") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Site or app name") }, singleLine = true)
+                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text(if (isPasskey) "Domain (e.g. github.com)" else "URL (optional)") }, singleLine = true)
+                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username / email") }, singleLine = true)
+                if (!isPasskey) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        trailingIcon = {
+                            IconButton(onClick = { password = NativeVault.generatePassword(18, true, true, true, true) }) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Generate")
+                            }
+                        }
+                    )
+                    OutlinedTextField(value = totp, onValueChange = { totp = it }, label = { Text("2FA TOTP Secret (optional Base32)") }, singleLine = true)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val safeTitle = title.trim().ifBlank { url.trim().ifBlank { "Untitled" } }
+                val entry = if (isPasskey) {
+                    vault.createPasskeyEntry(url.trim().ifBlank { safeTitle }, username.trim(), safeTitle)
+                } else {
+                    VaultEntry(
+                        id = UUID.randomUUID().toString(),
+                        title = safeTitle,
+                        url = url.trim(),
+                        username = username.trim(),
+                        password = password,
+                        totpSecret = totp.trim()
+                    )
+                }
+                onSave(entry)
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun GeneratorDialog(
+    onDismiss: () -> Unit,
+    onCopy: (String) -> Unit
+) {
+    var length by remember { mutableFloatStateOf(18f) }
+    var useSymbols by remember { mutableStateOf(true) }
+    var passphraseMode by remember { mutableStateOf(false) }
+    var generated by remember { mutableStateOf(NativeVault.generatePassword(18, true, true, true, true)) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Password Generator") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(generated, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !passphraseMode, onClick = {
+                        passphraseMode = false
+                        generated = NativeVault.generatePassword(length.toInt(), true, true, true, useSymbols)
+                    }, label = { Text("Random") })
+                    FilterChip(selected = passphraseMode, onClick = {
+                        passphraseMode = true
+                        generated = NativeVault.generatePassphrase(4, "-")
+                    }, label = { Text("Passphrase") })
+                }
+                if (!passphraseMode) {
+                    Text("Length: ${length.toInt()}", fontSize = 12.sp)
+                    Slider(value = length, onValueChange = {
+                        length = it
+                        generated = NativeVault.generatePassword(it.toInt(), true, true, true, useSymbols)
+                    }, valueRange = 10f..32f)
+                    FilterChip(selected = useSymbols, onClick = {
+                        useSymbols = !useSymbols
+                        generated = NativeVault.generatePassword(length.toInt(), true, true, true, useSymbols)
+                    }, label = { Text("Include symbols") })
+                }
+                TextButton(onClick = {
+                    generated = if (passphraseMode) NativeVault.generatePassphrase(4, "-")
+                    else NativeVault.generatePassword(length.toInt(), true, true, true, useSymbols)
+                }) { Text("Regenerate") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onCopy(generated) }) { Text("Copy") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
