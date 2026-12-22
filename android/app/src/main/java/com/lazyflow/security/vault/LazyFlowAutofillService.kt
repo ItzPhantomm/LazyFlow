@@ -19,7 +19,6 @@ import android.widget.RemoteViews
 import com.lazyflow.security.MainActivity
 import com.lazyflow.security.R
 import com.lazyflow.security.core.NativeEngine
-import com.lazyflow.security.core.NativeVault
 
 /**
  * Chrome-style native Android AutofillService (Android 8.0+ / Android 13+).
@@ -137,29 +136,37 @@ class LazyFlowAutofillService : AutofillService() {
             }
         }
 
-        // Chrome-style "Use strong password" — fills ALL password inputs (New + Confirm password).
+        // Chrome-style interactive "Strong password" suggestion sheet (with symbol toggle, meter, copy, & dual-fill).
         if (form.passwordIds.isNotEmpty()) {
-            val suggested = NativeVault.generatePassword(18, true, true, true, true)
-            if (suggested.isNotBlank()) {
-                val title = if (form.looksLikeSignup || form.passwordIds.size > 1) {
-                    "Use strong password"
-                } else {
-                    "Use new strong password"
-                }
-                val detail = if (form.passwordIds.size > 1) {
-                    "Fills password & confirm · ${suggested.take(8)}…"
-                } else {
-                    "LazyFlow will offer to save · ${suggested.take(8)}…"
-                }
-                val suggestView = autofillRow(title, detail)
-                val ds = Dataset.Builder(suggestView).apply {
-                    form.passwordIds.forEach { pid ->
-                        setValue(pid, AutofillValue.forText(suggested))
-                    }
-                }
-                respBuilder.addDataset(ds.build())
-                addedAny = true
+            val suggestIntent = Intent(this, SuggestPasswordActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putParcelableArrayListExtra(
+                    SuggestPasswordActivity.EXTRA_PASS_IDS,
+                    ArrayList(form.passwordIds)
+                )
+                putExtra(SuggestPasswordActivity.EXTRA_DOMAIN, domain.orEmpty())
             }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getActivity(this, 702, suggestIntent, flags)
+            val title = "Strong password"
+            val detail = if (form.passwordIds.size > 1) {
+                "Tap to customize · fills password & confirm"
+            } else {
+                "Tap to customize · symbols, meter & copy"
+            }
+            val suggestView = autofillRow(title, detail)
+            val ds = Dataset.Builder(suggestView).apply {
+                setAuthentication(pi.intentSender)
+                form.passwordIds.forEach { pid ->
+                    setValue(pid, null)
+                }
+            }
+            respBuilder.addDataset(ds.build())
+            addedAny = true
         }
 
         // Ask Android to trigger onSaveRequest when the user submits the form.

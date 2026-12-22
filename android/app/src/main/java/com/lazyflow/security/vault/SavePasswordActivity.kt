@@ -17,11 +17,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.FilterChip
@@ -30,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -54,13 +57,11 @@ import com.lazyflow.security.ui.components.LazyFlowLogo
 import com.lazyflow.security.ui.components.SpringPillButton
 import com.lazyflow.security.ui.components.SpringTonalButton
 import com.lazyflow.security.ui.theme.LazyFlowTheme
-import com.lazyflow.security.ui.theme.LfBrand
 import java.util.UUID
 
 /**
- * Chrome / Google Password Manager–style editable "Save password?" bottom sheet.
- * Lets the user customize Title, Username/Email, Password (with reveal & regenerate),
- * and choose between saving as a Password or a Biometric-protected Passkey record.
+ * Minimal Material 3 Expressive "Save password?" bottom sheet matching LazyFlow's design system.
+ * Shows clean Email/Username + Password fields, optional Passkey toggle with biometric/pattern save.
  */
 class SavePasswordActivity : FragmentActivity() {
     companion object {
@@ -86,30 +87,29 @@ class SavePasswordActivity : FragmentActivity() {
             val themeMode = remember { store.getThemeMode() }
             LazyFlowTheme(themeMode = themeMode) {
                 val cs = MaterialTheme.colorScheme
-                var title by remember { mutableStateOf(initTitle.ifBlank { "Saved Login" }) }
                 var username by remember { mutableStateOf(initUser) }
                 var password by remember { mutableStateOf(initPass) }
                 var reveal by remember { mutableStateOf(false) }
                 var saveAsPasskey by remember { mutableStateOf(false) }
-                var noteText by remember { mutableStateOf("") }
+
+                val siteTitle = initTitle.ifBlank { "Saved Login" }
+                val domainLabel = initUrl.removePrefix("https://").removePrefix("http://").substringBefore("/")
 
                 fun commitSave() {
                     val entry = if (saveAsPasskey) {
-                        val rp = initUrl.removePrefix("https://").removePrefix("http://").substringBefore("/").ifBlank { title }
-                        vault.createPasskeyEntry(rp, username.trim(), title.trim())
+                        val rp = domainLabel.ifBlank { siteTitle }
+                        vault.createPasskeyEntry(rp, username.trim(), siteTitle)
                     } else {
                         VaultEntry(
                             id = UUID.randomUUID().toString(),
-                            title = title.trim().ifBlank { "Saved Login" },
+                            title = siteTitle,
                             url = initUrl.trim(),
                             packageName = initPkg.trim(),
                             username = username.trim(),
                             password = password,
-                            notes = noteText.trim(),
                             entryType = "password"
                         )
                     }
-
                     if (VaultManager.isUnlocked()) {
                         vault.saveAutofillEntryNow(entry)
                     } else {
@@ -123,7 +123,7 @@ class SavePasswordActivity : FragmentActivity() {
                     finish()
                 }
 
-                fun saveWithOptionalBiometric() {
+                fun handleSave() {
                     if (saveAsPasskey) {
                         val promptInfo = BiometricPrompt.PromptInfo.Builder()
                             .setTitle("Confirm Passkey Save")
@@ -152,115 +152,135 @@ class SavePasswordActivity : FragmentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x99000000))
+                        .background(Color(0x88000000))
                         .clickable { finish() },
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    Column(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = false) {}
-                            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                            .background(cs.surface)
-                            .padding(horizontal = 20.dp, vertical = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .clickable(enabled = false) {},
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        color = cs.surface,
+                        tonalElevation = 6.dp
                     ) {
-                        // Top handle & header
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LazyFlowLogo(size = 30.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    if (saveAsPasskey) "Save passkey to LazyFlow?" else "Save password to LazyFlow?",
-                                    color = cs.onSurface,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                if (initUrl.isNotBlank()) {
-                                    Text(initUrl, color = cs.onSurfaceVariant, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Drag pill
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.outlineVariant)
+                            )
+
+                            // Header
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LazyFlowLogo(size = 28.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        if (saveAsPasskey) "Save passkey?" else "Save password?",
+                                        color = cs.onSurface,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (domainLabel.isNotBlank()) {
+                                        Text(
+                                            domainLabel,
+                                            color = cs.onSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(
+                                        selected = !saveAsPasskey,
+                                        onClick = { saveAsPasskey = false },
+                                        leadingIcon = { Icon(Icons.Rounded.Password, null, Modifier.size(15.dp)) },
+                                        label = { Text("Login", fontSize = 11.sp) }
+                                    )
+                                    FilterChip(
+                                        selected = saveAsPasskey,
+                                        onClick = { saveAsPasskey = true },
+                                        leadingIcon = { Icon(Icons.Rounded.Key, null, Modifier.size(15.dp)) },
+                                        label = { Text("Key", fontSize = 11.sp) }
+                                    )
                                 }
                             }
-                        }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = !saveAsPasskey,
-                                onClick = { saveAsPasskey = false },
-                                leadingIcon = { Icon(Icons.Rounded.Password, null, Modifier.size(16.dp)) },
-                                label = { Text("Password", fontSize = 12.sp) }
-                            )
-                            FilterChip(
-                                selected = saveAsPasskey,
-                                onClick = { saveAsPasskey = true },
-                                leadingIcon = { Icon(Icons.Rounded.Key, null, Modifier.size(16.dp)) },
-                                label = { Text("Passkey", fontSize = 12.sp) }
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Site or app name") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(LfBrand.RadiusInner),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = cs.primary,
-                                unfocusedBorderColor = cs.outline
-                            )
-                        )
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it },
-                            label = { Text("Username or email") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(LfBrand.RadiusInner),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = cs.primary,
-                                unfocusedBorderColor = cs.outline
-                            )
-                        )
-                        if (!saveAsPasskey) {
                             OutlinedTextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = { Text("Password") },
+                                value = username,
+                                onValueChange = { username = it },
+                                label = { Text("Email or username") },
                                 singleLine = true,
-                                visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    Row {
-                                        IconButton(onClick = { password = NativeVault.generatePassword(18, true, true, true, true) }) {
-                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "Generate strong password")
-                                        }
-                                        IconButton(onClick = { reveal = !reveal }) {
-                                            Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = "Toggle password")
-                                        }
-                                    }
-                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(LfBrand.RadiusInner),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = cs.primary,
-                                    unfocusedBorderColor = cs.outline
+                                    unfocusedBorderColor = cs.outlineVariant
                                 )
                             )
-                        } else {
-                            Text(
-                                "Passkeys will prompt for fingerprint, face, pattern, or PIN to save securely inside your encrypted LazyFlow vault.",
-                                color = cs.onSurfaceVariant,
-                                fontSize = 12.sp
-                            )
-                        }
 
-                        Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            SpringTonalButton(text = "Not now", onClick = { finish() })
-                            SpringPillButton(
-                                text = if (saveAsPasskey) "Save passkey" else "Save",
-                                modifier = Modifier.weight(1f),
-                                onClick = ::saveWithOptionalBiometric
-                            )
+                            if (!saveAsPasskey) {
+                                OutlinedTextField(
+                                    value = password,
+                                    onValueChange = { password = it },
+                                    label = { Text("Password") },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                                    visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        Row {
+                                            IconButton(onClick = {
+                                                password = NativeVault.generatePassword(18, true, true, true, true)
+                                            }) {
+                                                Icon(Icons.Rounded.Refresh, contentDescription = "Regenerate")
+                                            }
+                                            IconButton(onClick = { reveal = !reveal }) {
+                                                Icon(
+                                                    if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = "Show/hide password"
+                                                )
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = cs.primary,
+                                        unfocusedBorderColor = cs.outlineVariant
+                                    )
+                                )
+                            } else {
+                                Text(
+                                    "Protected by fingerprint, face, pattern, or PIN inside your LazyFlow vault.",
+                                    color = cs.onSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                SpringTonalButton(text = "Not now", onClick = { finish() })
+                                SpringPillButton(
+                                    text = "Save",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = ::handleSave
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
                         }
                     }
                 }

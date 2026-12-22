@@ -141,7 +141,32 @@ fun PasswordVaultScreen(
         NativeVault.auditVault(entries)
     }
 
-    val csvImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    var showPasteCsvDialog by remember { mutableStateOf(false) }
+    var pastedCsvText by remember { mutableStateOf("") }
+
+    fun importCsvText(text: String) {
+        if (text.isBlank()) {
+            statusBanner = "Selected CSV is empty."
+            return
+        }
+        val imported = runCatching { vault.parseCsvImport(text) }.getOrDefault(emptyList())
+        if (imported.isNotEmpty()) {
+            scope.launch {
+                val merged = (entries + imported).distinctBy { "${it.title}|${it.url}|${it.username}" }
+                vault.saveEntries(merged).onSuccess {
+                    entries = merged
+                    statusBanner = "Imported ${imported.size} login(s) locally."
+                    onLogEvent("Vault CSV import", "${imported.size} logins imported", "clean")
+                }.onFailure { err ->
+                    statusBanner = "Could not save imported logins: ${err.message}"
+                }
+            }
+        } else {
+            statusBanner = "No valid logins found in CSV (need url, username, password)."
+        }
+    }
+
+    fun handleCsvUri(uri: Uri?) {
         if (uri != null && unlocked) {
             scope.launch {
                 val readResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -161,27 +186,52 @@ fun PasswordVaultScreen(
                         } ?: ""
                     }
                 }
-                readResult.onSuccess { text ->
-                    if (text.isBlank()) {
-                        statusBanner = "Selected file is empty or unreadable."
-                        return@onSuccess
+                readResult.onSuccess { text -> importCsvText(text) }
+                    .onFailure { err ->
+                        statusBanner = "Could not open file: ${err.message ?: "permission denied"}"
                     }
-                    val imported = runCatching { vault.parseCsvImport(text) }.getOrDefault(emptyList())
-                    if (imported.isNotEmpty()) {
-                        val merged = (entries + imported).distinctBy { "${it.title}|${it.url}|${it.username}" }
-                        vault.saveEntries(merged).onSuccess {
-                            entries = merged
-                            statusBanner = "Imported ${imported.size} login(s) locally."
-                            onLogEvent("Vault CSV import", "${imported.size} logins imported", "clean")
-                        }.onFailure { err ->
-                            statusBanner = "Could not save imported logins: ${err.message}"
-                        }
-                    } else {
-                        statusBanner = "No valid logins found in CSV (need url, username, password)."
-                    }
-                }.onFailure { err ->
-                    statusBanner = "Could not open file: ${err.message ?: "permission denied"}"
+            }
+        }
+    }
+
+    val csvImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        handleCsvUri(uri)
+    }
+
+    val fallbackCsvPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        handleCsvUri(uri)
+    }
+
+    fun shareVaultBackupFallback() {
+        scope.launch {
+            val shareResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val bytes = vault.exportEncryptedBytes()
+                        ?: error("No vault file yet — save at least one login first.")
+                    val outDir = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+                    val outFile = java.io.File(outDir, "lazyflow-vault.lfvault")
+                    outFile.writeBytes(bytes)
+                    androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        outFile
+                    )
                 }
+            }
+            shareResult.onSuccess { shareUri ->
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    putExtra(Intent.EXTRA_TITLE, "lazyflow-vault.lfvault")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(shareIntent, "Save encrypted backup"))
+                }.onFailure {
+                    statusBanner = "Could not open share sheet on this device."
+                }
+            }.onFailure { err ->
+                statusBanner = "Backup failed: ${err.message ?: "no vault yet"}"
             }
         }
     }
@@ -530,14 +580,15 @@ fun PasswordVaultScreen(
                         }
                     }) { Text("Set Autofill", fontSize = 12.sp, color = cs.primary) }
                     TextButton(onClick = {
-                        runCatching { csvImporter.launch(arrayOf("*/*")) }
-                            .onFailure { statusBanner = "No file picker available on device." }
+                        runCatching { csvImporter.launch(arrayOf("text/*", "application/*", "*/*")) }
+                            .recoverCatching { fallbackCsvPicker.launch("*/*") }
+                            .onFailure { showPasteCsvDialog = true }
                     }) {
                         Text("Import CSV", fontSize = 12.sp, color = cs.onSurfaceVariant)
                     }
                     TextButton(onClick = {
                         runCatching { backupExporter.launch("lazyflow-vault.lfvault") }
-                            .onFailure { statusBanner = "No file saver available on device." }
+                            .onFailure { shareVaultBackupFallback() }
                     }) {
                         Text("Backup", fontSize = 12.sp, color = cs.onSurfaceVariant)
                     }
@@ -637,6 +688,40 @@ fun PasswordVaultScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
             )
         }
+    }
+
+    if (showPasteCsvDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasteCsvDialog = false },
+            title = { Text("Paste CSV Logins") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "No file picker responded, so paste your exported Chrome / Google Password Manager CSV text here.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pastedCsvText,
+                        onValueChange = { pastedCsvText = it },
+                        label = { Text("name,url,username,password...") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    importCsvText(pastedCsvText)
+                    pastedCsvText = ""
+                    showPasteCsvDialog = false
+                }) { Text("Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteCsvDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showAddDialog) {
