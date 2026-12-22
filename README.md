@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><strong>Download APK (v2.4.0)</strong></a> ·
+  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><strong>Download APK (v2.5.0)</strong></a> ·
   <a href="./ARCHITECTURE.md">Architecture</a> ·
   <a href="./SECURITY.md">Security</a> ·
   <a href="./llms.txt">llms.txt</a>
@@ -61,7 +61,9 @@ Unlike noisy antivirus apps filled with ads, subscriptions, or scareware popups,
   - Full **All-Files Storage Scan** (`MANAGE_EXTERNAL_STORAGE` opt-in) with detailed report even when clean.
 - **Modern Material 3 Expressive UI:**
   - Smooth 60 FPS boot-up animation + one-time 4-slide onboarding setup.
-  - Borderless 4-tab sliding pill navigation (`Home`, `Scan`, `Scam`, `Settings`).
+  - Borderless 4-tab sliding pill navigation (`Home`, `Scan` with `Apps & Files` | `Scam & Links`, `Vault`, `Settings`).
+- **Zero-Knowledge Password Vault (`vault.rs`):**
+  - Encrypted locally with **Argon2id + XChaCha20-Poly1305**, biometric/pattern/PIN unlock (`Android 13+` compatible), grouped-by-app view with offline-cached opt-in favicons, elevated accounts popup (copy email, password, and TOTP 2FA), selective CSV import with search, `.lfvault` backup/restore, **Erase Data**, `FLAG_SECURE` screenshot blocking, and Chrome-style Autofill with dual-field **Strong password** sheet.
   - 4 themes: **Auto (Material You wallpaper)**, **Dark**, **Green**, and **Light** with high-contrast switches.
   - **Auto-clearing Required Permissions** checklist + **BootReceiver** auto-restart + **Quick Settings DNS Tile**.
 

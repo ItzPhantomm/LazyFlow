@@ -70,6 +70,19 @@ class SecurityStore(private val context: Context) {
     fun getLastFeedUpdateMs(): Long = prefs.getLong("last_feed_update_ms", 0L)
     fun setLastFeedUpdateMs(ms: Long) = prefs.edit().putLong("last_feed_update_ms", ms).apply()
 
+    fun isAutoFeedUpdateEnabled(): Boolean = prefs.getBoolean("auto_feed_update", false)
+    fun setAutoFeedUpdateEnabled(enabled: Boolean) = prefs.edit().putBoolean("auto_feed_update", enabled).apply()
+
+    fun getDnsBypassPackages(): Set<String> =
+        prefs.getStringSet("dns_bypass_packages", emptySet())?.toSet() ?: emptySet()
+    fun setDnsBypassPackages(pkgs: Set<String>) =
+        prefs.edit().putStringSet("dns_bypass_packages", pkgs).apply()
+    fun toggleDnsBypassPackage(pkg: String) {
+        val next = getDnsBypassPackages().toMutableSet()
+        if (!next.add(pkg)) next.remove(pkg)
+        setDnsBypassPackages(next)
+    }
+
     fun getFakeFingerprintSeed(): String {
         val existing = prefs.getString("fake_fp_seed", null)
         if (!existing.isNullOrBlank()) return existing

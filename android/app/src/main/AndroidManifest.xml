@@ -162,5 +162,11 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Opt-in daily Wi-Fi-only threat-feed updater -->
+        <service
+            android:name=".data.FeedUpdateJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

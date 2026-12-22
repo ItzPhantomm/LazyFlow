@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -104,7 +105,8 @@ import java.util.UUID
  */
 @Composable
 fun PasswordVaultScreen(
-    onLogEvent: (String, String, String) -> Unit
+    onLogEvent: (String, String, String) -> Unit,
+    onSecureFlagChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
@@ -119,15 +121,29 @@ fun PasswordVaultScreen(
     var authError by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
 
+    var screenshotBlocked by remember { mutableStateOf(vault.isScreenshotBlocked()) }
+    var fetchFavicons by remember { mutableStateOf(vault.isFaviconFetchEnabled()) }
+    var autoLockSecs by remember { mutableIntStateOf(vault.getAutoLockSeconds()) }
+
+    androidx.compose.runtime.DisposableEffect(screenshotBlocked) {
+        onSecureFlagChanged(screenshotBlocked)
+        onDispose { onSecureFlagChanged(false) }
+    }
+
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf("all") } // "all" | "password" | "passkey" | "checkup"
     var showAddDialog by remember { mutableStateOf(false) }
+    var editingEntry by remember { mutableStateOf<VaultEntry?>(null) }
     var showGenerator by remember { mutableStateOf(false) }
+    var showEraseDialog by remember { mutableStateOf(false) }
     var addPasskeyMode by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf("") }
     var hibpBreaches by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var isCheckingHibp by remember { mutableStateOf(false) }
     var tickSecs by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    var pendingCsvEntries by remember { mutableStateOf<List<VaultEntry>?>(null) }
+    var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var restorePassInput by remember { mutableStateOf("") }
 
     // Live 1-second ticker for RFC 6238 TOTP 2FA countdown
     LaunchedEffect(unlocked) {
@@ -149,20 +165,51 @@ fun PasswordVaultScreen(
             statusBanner = "Selected CSV is empty."
             return
         }
-        val imported = runCatching { vault.parseCsvImport(text) }.getOrDefault(emptyList())
-        if (imported.isNotEmpty()) {
-            scope.launch {
-                val merged = (entries + imported).distinctBy { "${it.title}|${it.url}|${it.username}" }
-                vault.saveEntries(merged).onSuccess {
-                    entries = merged
-                    statusBanner = "Imported ${imported.size} login(s) locally."
-                    onLogEvent("Vault CSV import", "${imported.size} logins imported", "clean")
-                }.onFailure { err ->
-                    statusBanner = "Could not save imported logins: ${err.message}"
-                }
-            }
+        val parsed = runCatching { vault.parseCsvImport(text) }.getOrDefault(emptyList())
+        if (parsed.isNotEmpty()) {
+            pendingCsvEntries = parsed
         } else {
             statusBanner = "No valid logins found in CSV (need url, username, password)."
+        }
+    }
+
+    val backupRestorer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null && unlocked) {
+            scope.launch {
+                val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
+                }
+                read.onSuccess { bytes ->
+                    if (bytes != null && bytes.size > 40) {
+                        pendingRestoreBytes = bytes
+                        restorePassInput = ""
+                    } else {
+                        statusBanner = "Selected file is not a valid .lfvault backup."
+                    }
+                }.onFailure { err ->
+                    statusBanner = "Could not open backup: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val fallbackBackupRestorer = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null && unlocked) {
+            scope.launch {
+                val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
+                }
+                read.onSuccess { bytes ->
+                    if (bytes != null && bytes.size > 40) {
+                        pendingRestoreBytes = bytes
+                        restorePassInput = ""
+                    } else {
+                        statusBanner = "Selected file is not a valid .lfvault backup."
+                    }
+                }.onFailure { err ->
+                    statusBanner = "Could not open backup: ${err.message}"
+                }
+            }
         }
     }
 
@@ -608,6 +655,93 @@ fun PasswordVaultScreen(
                         Text("Backup", fontSize = 12.sp, color = cs.onSurfaceVariant)
                     }
                 }
+                // Compact Vault Privacy & Data card (Icons, FLAG_SECURE, Auto-lock, Restore, Erase)
+                var showPrivacyBar by remember { mutableStateOf(false) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(spring(stiffness = Spring.StiffnessMedium))
+                        .clip(RoundedCornerShape(LfBrand.RadiusCard))
+                        .background(cs.surface)
+                        .clickable { showPrivacyBar = !showPrivacyBar }
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = cs.primary, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Vault privacy, icons & data",
+                            color = cs.onSurface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp).rotate(if (showPrivacyBar) 180f else 0f)
+                        )
+                    }
+                    AnimatedVisibility(visible = showPrivacyBar) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Fetch website icons", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text("Optional · cached offline once loaded", color = cs.onSurfaceVariant, fontSize = 11.sp)
+                                }
+                                com.lazyflow.security.ui.components.VisibleSwitch(
+                                    checked = fetchFavicons,
+                                    onCheckedChange = {
+                                        fetchFavicons = it
+                                        vault.setFaviconFetchEnabled(it)
+                                    }
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Block screenshots", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text("Hides vault in screenshots & Recents (FLAG_SECURE)", color = cs.onSurfaceVariant, fontSize = 11.sp)
+                                }
+                                com.lazyflow.security.ui.components.VisibleSwitch(
+                                    checked = screenshotBlocked,
+                                    onCheckedChange = {
+                                        screenshotBlocked = it
+                                        vault.setScreenshotBlocked(it)
+                                    }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Auto-lock:", color = cs.onSurfaceVariant, fontSize = 11.sp)
+                                listOf(30 to "30s", 60 to "1m", 300 to "5m", 0 to "Off").forEach { (sec, lbl) ->
+                                    FilterChip(
+                                        selected = autoLockSecs == sec,
+                                        onClick = {
+                                            autoLockSecs = sec
+                                            vault.setAutoLockSeconds(sec)
+                                        },
+                                        label = { Text(lbl, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    runCatching { backupRestorer.launch(arrayOf("*/*")) }
+                                        .recoverCatching { fallbackBackupRestorer.launch("*/*") }
+                                        .onFailure { statusBanner = "No file picker available to restore backup." }
+                                }) {
+                                    Text("Restore backup", fontSize = 12.sp, color = cs.primary, fontWeight = FontWeight.SemiBold)
+                                }
+                                TextButton(onClick = { showEraseDialog = true }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = LfBrand.Danger, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Erase data", fontSize = 12.sp, color = LfBrand.Danger, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
                 // Beginner-friendly Chrome & Google Password Manager setup card
                 var showGuide by remember { mutableStateOf(false) }
                 Column(
@@ -677,6 +811,8 @@ fun PasswordVaultScreen(
                 val hasPasskey = group.entries.any { it.entryType == "passkey" }
                 AppGroupRow(
                     group = group,
+                    vault = vault,
+                    allowFaviconNetwork = fetchFavicons,
                     hasBreach = groupHasBreach,
                     hasIssue = groupHasIssue,
                     hasPasskey = hasPasskey,
@@ -701,6 +837,8 @@ fun PasswordVaultScreen(
     if (activeGroup != null) {
         AppAccountsPopup(
             group = activeGroup,
+            vault = vault,
+            allowFaviconNetwork = fetchFavicons,
             tickSecs = tickSecs,
             hibpBreaches = hibpBreaches,
             findings = checkup.findings.map { it.entryId }.toSet(),
@@ -708,6 +846,10 @@ fun PasswordVaultScreen(
             onCopy = { label, value ->
                 vault.copySensitive(label, value)
                 statusBanner = "$label copied (auto-clears in 30s)"
+            },
+            onEdit = { entry ->
+                editingEntry = entry
+                showAddDialog = true
             },
             onDelete = { entry ->
                 scope.launch {
@@ -757,20 +899,115 @@ fun PasswordVaultScreen(
     }
 
     if (showAddDialog) {
+        val editing = editingEntry
         AddEntryDialog(
-            isPasskey = addPasskeyMode,
-            onDismiss = { showAddDialog = false },
-            onSave = { newEntry ->
+            isPasskey = editing?.entryType == "passkey" || (editing == null && addPasskeyMode),
+            existing = editing,
+            onDismiss = { showAddDialog = false; editingEntry = null },
+            onSave = { savedEntry ->
                 showAddDialog = false
+                editingEntry = null
                 scope.launch {
-                    val next = entries + newEntry
+                    val next = if (editing != null) {
+                        entries.map { if (it.id == editing.id) savedEntry else it }
+                    } else {
+                        entries + savedEntry
+                    }
                     vault.saveEntries(next).onSuccess {
                         entries = next
-                        statusBanner = "Saved ${newEntry.title} encrypted."
+                        statusBanner = if (editing != null) "Updated ${savedEntry.title}." else "Saved ${savedEntry.title} encrypted."
                     }
                 }
             },
             vault = vault
+        )
+    }
+
+    pendingCsvEntries?.let { parsed ->
+        SelectiveCsvImportDialog(
+            parsedEntries = parsed,
+            onDismiss = { pendingCsvEntries = null },
+            onImportSelected = { selected ->
+                pendingCsvEntries = null
+                if (selected.isNotEmpty()) {
+                    scope.launch {
+                        val merged = (entries + selected).distinctBy { "${it.title}|${it.url}|${it.username}" }
+                        vault.saveEntries(merged).onSuccess {
+                            entries = merged
+                            statusBanner = "Imported ${selected.size} login(s) locally."
+                            onLogEvent("Vault CSV import", "${selected.size} logins imported", "clean")
+                        }.onFailure { err ->
+                            statusBanner = "Could not save imported logins: ${err.message}"
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    pendingRestoreBytes?.let { backupBytes ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreBytes = null },
+            title = { Text("Restore Encrypted Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter the master passphrase used when this .lfvault backup was created.", fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = restorePassInput,
+                        onValueChange = { restorePassInput = it },
+                        label = { Text("Backup passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pw = restorePassInput
+                    pendingRestoreBytes = null
+                    scope.launch {
+                        vault.importEncryptedBytes(backupBytes, pw).onSuccess { merged ->
+                            entries = merged
+                            statusBanner = "Restored backup · ${merged.size} total entries."
+                            onLogEvent("Vault backup restored", "${merged.size} entries active", "clean")
+                        }.onFailure { err ->
+                            statusBanner = "Restore failed: ${err.message ?: "wrong passphrase"}"
+                        }
+                    }
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreBytes = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showEraseDialog) {
+        AlertDialog(
+            onDismissRequest = { showEraseDialog = false },
+            title = { Text("Erase all vault data?") },
+            text = {
+                Text(
+                    "This permanently deletes all saved passwords, passkeys, 2FA secrets, cached website icons, and your wrapped biometric key from this device. Export a backup first if you need a copy.",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showEraseDialog = false
+                    vault.eraseAllVaultData()
+                    hasVault = false
+                    unlocked = false
+                    entries = emptyList()
+                    selectedGroupKey = null
+                    hibpBreaches = emptyMap()
+                    statusBanner = ""
+                    onLogEvent("Vault erased", "All saved passwords deleted locally", "caution")
+                }) { Text("Erase everything", color = LfBrand.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEraseDialog = false }) { Text("Cancel") }
+            }
         )
     }
 
@@ -806,8 +1043,77 @@ private fun groupKeyFor(entry: VaultEntry): String {
 }
 
 @Composable
+private fun VaultSiteIcon(
+    group: AppGroup,
+    vault: VaultManager,
+    allowNetwork: Boolean,
+    sizeDp: androidx.compose.ui.unit.Dp = 40.dp
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val allPasskeys = group.entries.all { it.entryType == "passkey" }
+    val firstPkg = remember(group.key) { group.entries.firstOrNull { it.packageName.isNotBlank() }?.packageName.orEmpty() }
+    val domain = remember(group.key) {
+        if (group.key.contains(".") && !group.key.startsWith("com.") && !group.key.startsWith("org.") && !group.key.startsWith("net.")) group.key
+        else ""
+    }
+
+    val appIconBitmap = remember(firstPkg) {
+        if (firstPkg.isBlank()) null
+        else runCatching {
+            val drawable = context.packageManager.getApplicationIcon(firstPkg)
+            val w = drawable.intrinsicWidth.coerceIn(48, 128)
+            val h = drawable.intrinsicHeight.coerceIn(48, 128)
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            drawable.setBounds(0, 0, canvas.width, canvas.height)
+            drawable.draw(canvas)
+            bmp
+        }.getOrNull()
+    }
+
+    var faviconBitmap by remember(domain, allowNetwork) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(domain, allowNetwork) {
+        if (appIconBitmap == null && domain.isNotBlank()) {
+            faviconBitmap = vault.loadOrCacheFavicon(domain, allowNetwork = allowNetwork)
+        }
+    }
+
+    val shownBitmap = appIconBitmap ?: faviconBitmap
+    Box(
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(if (allPasskeys) cs.secondaryContainer else cs.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            shownBitmap != null -> androidx.compose.foundation.Image(
+                bitmap = shownBitmap.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().clip(CircleShape)
+            )
+            allPasskeys -> Icon(
+                Icons.Rounded.Key,
+                contentDescription = null,
+                tint = cs.onSecondaryContainer,
+                modifier = Modifier.size(sizeDp * 0.48f)
+            )
+            else -> Text(
+                group.displayName.take(1).uppercase().ifBlank { "?" },
+                color = cs.onPrimaryContainer,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+        }
+    }
+}
+
+@Composable
 private fun AppGroupRow(
     group: AppGroup,
+    vault: VaultManager,
+    allowFaviconNetwork: Boolean,
     hasBreach: Boolean,
     hasIssue: Boolean,
     hasPasskey: Boolean,
@@ -823,24 +1129,7 @@ private fun AppGroupRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (hasPasskey && group.entries.all { it.entryType == "passkey" }) cs.secondaryContainer else cs.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            if (hasPasskey && group.entries.all { it.entryType == "passkey" }) {
-                Icon(Icons.Rounded.Key, contentDescription = null, tint = cs.onSecondaryContainer, modifier = Modifier.size(20.dp))
-            } else {
-                Text(
-                    group.displayName.take(1).uppercase().ifBlank { "?" },
-                    color = cs.onPrimaryContainer,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-            }
-        }
+        VaultSiteIcon(group = group, vault = vault, allowNetwork = allowFaviconNetwork, sizeDp = 40.dp)
         Spacer(Modifier.width(14.dp))
         Text(
             text = group.displayName,
@@ -872,11 +1161,14 @@ private fun AppGroupRow(
 @Composable
 private fun AppAccountsPopup(
     group: AppGroup,
+    vault: VaultManager,
+    allowFaviconNetwork: Boolean,
     tickSecs: Long,
     hibpBreaches: Map<String, Int>,
     findings: Set<String>,
     onDismiss: () -> Unit,
     onCopy: (String, String) -> Unit,
+    onEdit: (VaultEntry) -> Unit,
     onDelete: (VaultEntry) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -887,7 +1179,7 @@ private fun AppAccountsPopup(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(androidx.compose.ui.graphics.Color(0x70000000))
+                .background(androidx.compose.ui.graphics.Color(0x88000000))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter
         ) {
@@ -895,71 +1187,62 @@ private fun AppAccountsPopup(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = false) {}
-                    .padding(top = 80.dp),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = cs.surface,
-                tonalElevation = 4.dp
+                    .padding(top = 72.dp),
+                shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+                color = cs.surfaceContainerLow,
+                tonalElevation = 6.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
-                            .width(36.dp)
+                            .width(38.dp)
                             .height(4.dp)
                             .clip(CircleShape)
                             .background(cs.outlineVariant)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(cs.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                group.displayName.take(1).uppercase().ifBlank { "?" },
-                                color = cs.onPrimaryContainer,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
+                        VaultSiteIcon(group = group, vault = vault, allowNetwork = allowFaviconNetwork, sizeDp = 44.dp)
+                        Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 group.displayName,
                                 color = cs.onSurface,
-                                fontSize = 18.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.3).sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                if (group.entries.size == 1) "1 account" else "${group.entries.size} accounts",
+                                if (group.entries.size == 1) "1 saved account" else "${group.entries.size} saved accounts",
                                 color = cs.onSurfaceVariant,
                                 fontSize = 12.sp
                             )
                         }
-                        TextButton(onClick = onDismiss) { Text("Done", fontSize = 13.sp) }
+                        SpringTonalButton(text = "Done", onClick = onDismiss)
                     }
 
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 18.dp)
                     ) {
-                        items(group.entries, key = { it.id }) { entry ->
+                        items(group.entries.size) { index ->
+                            val entry = group.entries[index]
                             AccountCopyCard(
                                 entry = entry,
+                                accountNumber = if (group.entries.size > 1) index + 1 else null,
                                 tickSecs = tickSecs,
                                 breachCount = hibpBreaches[entry.id],
                                 hasIssue = findings.contains(entry.id),
                                 onCopy = onCopy,
+                                onEdit = { onEdit(entry) },
                                 onDelete = { onDelete(entry) }
                             )
                         }
@@ -973,10 +1256,12 @@ private fun AppAccountsPopup(
 @Composable
 private fun AccountCopyCard(
     entry: VaultEntry,
+    accountNumber: Int?,
     tickSecs: Long,
     breachCount: Int?,
     hasIssue: Boolean,
     onCopy: (String, String) -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -985,93 +1270,136 @@ private fun AccountCopyCard(
         if (entry.totpSecret.isNotBlank()) NativeVault.computeTotp(entry.totpSecret, tickSecs) else null
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(cs.surfaceVariant.copy(alpha = 0.45f))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    androidx.compose.material3.Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = cs.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f))
     ) {
-        if (entry.entryType == "passkey") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Key, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Passkey", color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = LfBrand.Danger, modifier = Modifier.size(16.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            if (accountNumber != null || entry.entryType == "passkey" || breachCount != null || hasIssue) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (accountNumber != null) {
+                        Text(
+                            text = "Account $accountNumber",
+                            color = cs.primary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.primaryContainer.copy(alpha = 0.65f))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (entry.entryType == "passkey") {
+                        Text(
+                            text = "Passkey",
+                            color = cs.onSecondaryContainer,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.secondaryContainer)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (breachCount != null) VerdictChip("high_risk")
+                    else if (hasIssue) VerdictChip("caution")
                 }
             }
-        }
 
-        // Email / Username copy-paste row
-        if (entry.username.isNotBlank()) {
-            CopyFieldRow(
-                label = "Email / username",
-                value = entry.username,
-                isSecret = false,
-                revealed = true,
-                onToggleReveal = null,
-                onCopy = { onCopy("Username", entry.username) }
-            )
-        }
+            if (entry.username.isNotBlank()) {
+                CopyFieldRow(
+                    label = "Email / username",
+                    value = entry.username,
+                    isSecret = false,
+                    revealed = true,
+                    onToggleReveal = null,
+                    onCopy = { onCopy("Username", entry.username) }
+                )
+            }
 
-        // Password copy-paste row
-        if (entry.entryType != "passkey" && entry.password.isNotEmpty()) {
-            CopyFieldRow(
-                label = "Password",
-                value = entry.password,
-                isSecret = true,
-                revealed = revealPw,
-                onToggleReveal = { revealPw = !revealPw },
-                onCopy = { onCopy("Password", entry.password) }
-            )
-        }
+            if (entry.entryType != "passkey" && entry.password.isNotEmpty()) {
+                CopyFieldRow(
+                    label = "Password",
+                    value = entry.password,
+                    isSecret = true,
+                    revealed = revealPw,
+                    onToggleReveal = { revealPw = !revealPw },
+                    onCopy = { onCopy("Password", entry.password) }
+                )
+            }
 
-        if (totp != null) {
+            if (totp != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.primaryContainer.copy(alpha = 0.45f))
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("2FA Code", color = cs.onSurfaceVariant, fontSize = 10.sp)
+                        Text(
+                            totp.code,
+                            style = TextStyle(
+                                color = cs.primary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
+                    }
+                    Text(
+                        "${totp.remainingSecs}s",
+                        style = TextStyle(color = cs.onSurfaceVariant, fontSize = 12.sp, fontFeatureSettings = "tnum")
+                    )
+                    IconButton(onClick = { onCopy("2FA Code", totp.code) }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy 2FA", tint = cs.primary, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+
+            if (breachCount != null) {
+                Text("Appeared in $breachCount known breach(es). Change this password.", color = LfBrand.Danger, fontSize = 11.sp)
+            }
+
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(cs.surface)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("2FA Code", color = cs.onSurfaceVariant, fontSize = 10.sp)
-                    Text(
-                        totp.code,
-                        style = TextStyle(
-                            color = cs.primary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            fontFeatureSettings = "tnum"
-                        )
-                    )
+                TextButton(
+                    onClick = onEdit,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                ) {
+                    Text("Edit", color = cs.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
-                Text(
-                    "${totp.remainingSecs}s",
-                    style = TextStyle(color = cs.onSurfaceVariant, fontSize = 12.sp, fontFeatureSettings = "tnum")
-                )
-                IconButton(onClick = { onCopy("2FA Code", totp.code) }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy 2FA", modifier = Modifier.size(17.dp))
-                }
-            }
-        }
-
-        if (breachCount != null) {
-            Text("Appeared in $breachCount known breach(es). Change this password.", color = LfBrand.Danger, fontSize = 11.sp)
-        } else if (hasIssue) {
-            Text("Weak or reused password detected by Checkup.", color = LfBrand.Danger, fontSize = 11.sp)
-        }
-
-        if (entry.entryType != "passkey") {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDelete) {
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(LfBrand.Danger.copy(alpha = 0.1f))
+                ) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = LfBrand.Danger, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Delete", color = LfBrand.Danger, fontSize = 12.sp)
+                    Text("Delete", color = LfBrand.Danger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -1091,17 +1419,18 @@ private fun CopyFieldRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(cs.surface)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(cs.surfaceContainerHigh)
+            .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = cs.onSurfaceVariant, fontSize = 10.sp)
+            Text(label, color = cs.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.Medium)
             Text(
                 text = if (!isSecret || revealed) value else "•".repeat(value.length.coerceIn(8, 16)),
                 color = cs.onSurface,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
                 fontFamily = if (isSecret) FontFamily.Monospace else FontFamily.Default,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1112,6 +1441,7 @@ private fun CopyFieldRow(
                 Icon(
                     if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     contentDescription = "Show or hide",
+                    tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -1123,21 +1453,124 @@ private fun CopyFieldRow(
 }
 
 @Composable
+private fun SelectiveCsvImportDialog(
+    parsedEntries: List<VaultEntry>,
+    onDismiss: () -> Unit,
+    onImportSelected: (List<VaultEntry>) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val grouped = remember(parsedEntries) {
+        parsedEntries.groupBy { groupKeyFor(it) }
+            .map { (key, list) ->
+                val display = when {
+                    key.contains(".") && !key.startsWith("com.") && !key.startsWith("org.") && !key.startsWith("net.") -> key
+                    else -> list.firstOrNull()?.title?.ifBlank { key } ?: key
+                }
+                AppGroup(key, display, list)
+            }
+            .sortedBy { it.displayName.lowercase() }
+    }
+    var search by remember { mutableStateOf("") }
+    var selectedKeys by remember(grouped) { mutableStateOf(grouped.map { it.key }.toSet()) }
+
+    val visible = remember(search, grouped) {
+        val q = search.trim().lowercase()
+        if (q.isEmpty()) grouped
+        else grouped.filter { it.displayName.lowercase().contains(q) || it.key.contains(q) }
+    }
+    val selectedCount = remember(selectedKeys, grouped) {
+        grouped.filter { selectedKeys.contains(it.key) }.sumOf { it.entries.size }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select sites to import") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Search sites...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { selectedKeys = grouped.map { it.key }.toSet() }) { Text("Select all", fontSize = 12.sp) }
+                    TextButton(onClick = { selectedKeys = emptySet() }) { Text("Clear", fontSize = 12.sp) }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(visible, key = { it.key }) { g ->
+                        val checked = selectedKeys.contains(g.key)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (checked) cs.primaryContainer.copy(alpha = 0.5f) else cs.surfaceContainer)
+                                .clickable {
+                                    selectedKeys = if (checked) selectedKeys - g.key else selectedKeys + g.key
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = checked,
+                                onCheckedChange = {
+                                    selectedKeys = if (it) selectedKeys + g.key else selectedKeys - g.key
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(g.displayName, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${g.entries.size} login${if (g.entries.size == 1) "" else "s"}", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selectedCount > 0,
+                onClick = {
+                    val chosen = grouped.filter { selectedKeys.contains(it.key) }.flatMap { it.entries }
+                    onImportSelected(chosen)
+                }
+            ) { Text("Import ($selectedCount)") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
 private fun AddEntryDialog(
     isPasskey: Boolean,
+    existing: VaultEntry? = null,
     vault: VaultManager,
     onDismiss: () -> Unit,
     onSave: (VaultEntry) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var totp by remember { mutableStateOf("") }
+    var title by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var url by remember(existing?.id) { mutableStateOf(existing?.url.orEmpty()) }
+    var username by remember(existing?.id) { mutableStateOf(existing?.username.orEmpty()) }
+    var password by remember(existing?.id) { mutableStateOf(existing?.password.orEmpty()) }
+    var totp by remember(existing?.id) { mutableStateOf(existing?.totpSecret.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isPasskey) "New Passkey Record" else "Add Login") },
+        title = {
+            Text(
+                when {
+                    existing != null -> "Edit ${if (isPasskey) "Passkey" else "Login"}"
+                    isPasskey -> "New Passkey Record"
+                    else -> "Add Login"
+                }
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Site or app name") }, singleLine = true)
@@ -1162,7 +1595,15 @@ private fun AddEntryDialog(
         confirmButton = {
             TextButton(onClick = {
                 val safeTitle = title.trim().ifBlank { url.trim().ifBlank { "Untitled" } }
-                val entry = if (isPasskey) {
+                val entry = if (existing != null) {
+                    existing.copy(
+                        title = safeTitle,
+                        url = url.trim(),
+                        username = username.trim(),
+                        password = password,
+                        totpSecret = totp.trim()
+                    )
+                } else if (isPasskey) {
                     vault.createPasskeyEntry(url.trim().ifBlank { safeTitle }, username.trim(), safeTitle)
                 } else {
                     VaultEntry(
@@ -1175,7 +1616,7 @@ private fun AddEntryDialog(
                     )
                 }
                 onSave(entry)
-            }) { Text("Save") }
+            }) { Text(if (existing != null) "Update" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

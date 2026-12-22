@@ -319,6 +319,8 @@ private fun LazyFlowApp(
     var liveFeedDomains by remember { mutableIntStateOf(FeedUpdater.loadCachedFeeds(context)) }
     var isUpdatingFeeds by remember { mutableStateOf(false) }
     var feedStatusText by remember { mutableStateOf("") }
+    var autoFeedUpdateEnabled by remember { mutableStateOf(store.isAutoFeedUpdateEnabled()) }
+    var dnsBypassPackages by remember { mutableStateOf(store.getDnsBypassPackages()) }
     var pendingRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     var pendingReleaseIsNewer by remember { mutableStateOf(false) }
     var updateDownloadState by remember { mutableStateOf(UpdateDownloadState()) }
@@ -695,7 +697,12 @@ private fun LazyFlowApp(
                     }
                 }
                 2 -> PasswordVaultScreen(
-                    onLogEvent = { t, s, l -> store.logEvent(t, s, l); refreshTick++ }
+                    onLogEvent = { t, s, l -> store.logEvent(t, s, l); refreshTick++ },
+                    onSecureFlagChanged = { blocked ->
+                        val w = (context as? android.app.Activity)?.window
+                        if (blocked) w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                        else w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
                 )
                 3 -> SettingsScreen(
                     themeMode = themeMode,
@@ -751,6 +758,19 @@ private fun LazyFlowApp(
                     liveFeedDomains = liveFeedDomains,
                     isUpdatingFeeds = isUpdatingFeeds,
                     feedStatusText = feedStatusText,
+                    autoFeedUpdateEnabled = autoFeedUpdateEnabled,
+                    onToggleAutoFeedUpdate = { enabled ->
+                        autoFeedUpdateEnabled = enabled
+                        store.setAutoFeedUpdateEnabled(enabled)
+                        com.lazyflow.security.data.FeedUpdateJobService.schedule(context, enabled)
+                        refreshTick++
+                    },
+                    dnsBypassPackages = dnsBypassPackages,
+                    onToggleDnsBypassPackage = { pkg ->
+                        store.toggleDnsBypassPackage(pkg)
+                        dnsBypassPackages = store.getDnsBypassPackages()
+                        refreshTick++
+                    },
                     onUpdateFeeds = {
                         if (!isUpdatingFeeds) {
                             isUpdatingFeeds = true
@@ -1507,6 +1527,10 @@ private fun SettingsScreen(
     liveFeedDomains: Int,
     isUpdatingFeeds: Boolean,
     feedStatusText: String,
+    autoFeedUpdateEnabled: Boolean,
+    onToggleAutoFeedUpdate: (Boolean) -> Unit,
+    dnsBypassPackages: Set<String>,
+    onToggleDnsBypassPackage: (String) -> Unit,
     onUpdateFeeds: () -> Unit,
     onOpenBatteryOpt: () -> Unit,
     isBatteryUnrestricted: Boolean,
@@ -1724,6 +1748,28 @@ private fun SettingsScreen(
                             color = cs.primary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    ToggleSettingRow(
+                        "Daily auto-update (Wi-Fi only)",
+                        "Refreshes phishing, ad & tracker lists silently in the background",
+                        autoFeedUpdateEnabled,
+                        onToggleAutoFeedUpdate
+                    )
+                    var showBypassDialog by remember { mutableStateOf(false) }
+                    TextButton(onClick = { showBypassDialog = true }) {
+                        Text(
+                            "Bypass DNS Shield (${dnsBypassPackages.size} app${if (dnsBypassPackages.size == 1) "" else "s"})",
+                            color = cs.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (showBypassDialog) {
+                        DnsBypassPickerDialog(
+                            selectedPackages = dnsBypassPackages,
+                            onTogglePackage = onToggleDnsBypassPackage,
+                            onDismiss = { showBypassDialog = false }
                         )
                     }
                     ToggleSettingRow(
@@ -2017,3 +2063,75 @@ private fun ServiceLinkRow(
 }
 
 private fun formatTime(ms: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+@Composable
+private fun DnsBypassPickerDialog(
+    selectedPackages: Set<String>,
+    onTogglePackage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    var search by remember { mutableStateOf("") }
+    val installedApps = remember {
+        runCatching {
+            val pm = context.packageManager
+            pm.getInstalledApplications(0)
+                .filter { it.packageName != context.packageName && pm.getLaunchIntentForPackage(it.packageName) != null }
+                .map { it.packageName to pm.getApplicationLabel(it).toString() }
+                .sortedBy { it.second.lowercase() }
+        }.getOrDefault(emptyList())
+    }
+    val visible = remember(search, installedApps) {
+        val q = search.trim().lowercase()
+        if (q.isEmpty()) installedApps
+        else installedApps.filter { it.second.lowercase().contains(q) || it.first.lowercase().contains(q) }
+    }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Bypass DNS Shield") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Selected apps bypass the local DNS Shield (useful for banking or local LAN apps). Reconnect DNS Shield after changing.",
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Search apps...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(visible, key = { it.first }) { (pkg, label) ->
+                        val checked = selectedPackages.contains(pkg)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (checked) cs.primaryContainer.copy(alpha = 0.55f) else cs.surfaceContainer)
+                                .clickable { onTogglePackage(pkg) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(label, color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text(pkg, color = cs.onSurfaceVariant, fontSize = 10.sp, maxLines = 1)
+                            }
+                            VisibleSwitch(checked = checked, onCheckedChange = { onTogglePackage(pkg) })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}

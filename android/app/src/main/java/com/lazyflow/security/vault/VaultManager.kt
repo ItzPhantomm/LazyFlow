@@ -63,8 +63,74 @@ class VaultManager(private val context: Context) {
     fun isScreenshotBlocked(): Boolean = prefs.getBoolean("block_screenshots", true)
     fun setScreenshotBlocked(blocked: Boolean) = prefs.edit().putBoolean("block_screenshots", blocked).apply()
 
+    fun isFaviconFetchEnabled(): Boolean = prefs.getBoolean("fetch_favicons", false)
+    fun setFaviconFetchEnabled(enabled: Boolean) = prefs.edit().putBoolean("fetch_favicons", enabled).apply()
+
     fun getAutoLockSeconds(): Int = prefs.getInt("auto_lock_secs", 60)
     fun setAutoLockSeconds(secs: Int) = prefs.edit().putInt("auto_lock_secs", secs).apply()
+
+    private val iconCacheDir: File = File(context.filesDir, "vault_icons").apply { mkdirs() }
+
+    /**
+     * Permanently erases all Vault data on this device: encrypted vault file, pending autofill
+     * queue, wrapped biometric key, cached favicons, and in-memory unlocked session.
+     */
+    fun eraseAllVaultData() {
+        lockSession()
+        runCatching { if (vaultFile.exists()) vaultFile.delete() }
+        runCatching { File(context.filesDir, "$FILE_NAME.tmp").delete() }
+        runCatching { iconCacheDir.listFiles()?.forEach { it.delete() } }
+        prefs.edit().clear().apply()
+        runCatching {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
+        }
+    }
+
+    /**
+     * Returns an offline-cached favicon Bitmap for `domain` if already stored on disk.
+     * When `isFaviconFetchEnabled()` is true and not cached yet, fetches once over HTTPS
+     * and stores it permanently in private app storage so future loads work 100% offline.
+     */
+    suspend fun loadOrCacheFavicon(domain: String, allowNetwork: Boolean): android.graphics.Bitmap? =
+        withContext(Dispatchers.IO) {
+            val clean = domain.trim().lowercase().removePrefix("www.")
+                .filter { it.isLetterOrDigit() || it == '.' || it == '-' }
+            if (clean.isBlank() || !clean.contains('.')) return@withContext null
+            val cachedFile = File(iconCacheDir, "$clean.png")
+            if (cachedFile.exists() && cachedFile.length() > 100L) {
+                return@withContext runCatching {
+                    android.graphics.BitmapFactory.decodeFile(cachedFile.absolutePath)
+                }.getOrNull()
+            }
+            if (!allowNetwork || !isFaviconFetchEnabled()) return@withContext null
+            val bytes = runCatching {
+                val url = URL("https://www.google.com/s2/favicons?sz=128&domain=$clean")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4500
+                    readTimeout = 4500
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "LazyFlow-Vault/2.5")
+                }
+                try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { it.readBytes() }
+                    } else null
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull() ?: return@withContext null
+            if (bytes.size < 100 || bytes.size > 512 * 1024) return@withContext null
+            val bmp = runCatching {
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull() ?: return@withContext null
+            runCatching {
+                java.io.FileOutputStream(cachedFile).use { out ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 92, out)
+                }
+            }
+            bmp
+        }
 
     fun checkAutoLockExpired() {
         val secs = getAutoLockSeconds()

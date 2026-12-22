@@ -114,6 +114,12 @@ class LocalDnsShieldService : VpnService() {
             .setBlocking(true)
 
         runCatching { builder.addDisallowedApplication(packageName) }
+        val bypassStore = SecurityStore(applicationContext)
+        for (pkg in bypassStore.getDnsBypassPackages()) {
+            if (pkg.isNotBlank() && pkg != packageName) {
+                runCatching { builder.addDisallowedApplication(pkg) }
+            }
+        }
 
         vpnInterface = builder.establish() ?: run {
             running.set(false)
