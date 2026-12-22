@@ -186,16 +186,22 @@ fun PasswordVaultScreen(
         }
     }
 
-    val backupExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+    val backupExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
         if (uri != null) {
-            val bytes = vault.exportEncryptedBytes()
-            if (bytes != null) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            scope.launch {
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val bytes = vault.exportEncryptedBytes()
+                            ?: error("No vault file yet — save at least one login first.")
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                            ?: error("Could not write to selected location.")
+                    }
+                }
+                result.onSuccess {
                     statusBanner = "Encrypted .lfvault backup saved."
                     onLogEvent("Vault backup exported", "Saved encrypted LFV1 archive", "clean")
-                }.onFailure {
-                    statusBanner = "Backup failed: ${it.message}"
+                }.onFailure { err ->
+                    statusBanner = "Backup failed: ${err.message ?: "permission error"}"
                 }
             }
         }
@@ -204,14 +210,16 @@ fun PasswordVaultScreen(
     fun launchBiometricUnlock() {
         if (activity == null) return
         val pass = vault.getBiometricPassphrase() ?: run {
-            authError = "Unlock once with master passphrase to enable biometrics."
+            authError = "Unlock once with master passphrase to enable biometric/pattern unlock."
             return
         }
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock LazyFlow Vault")
-            .setSubtitle("Verify your identity to access passwords")
-            .setNegativeButtonText("Use passphrase")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            .setSubtitle("Use fingerprint, face, pattern, PIN, or password")
+            .setAllowedAuthenticators(authenticators)
             .build()
         val prompt = BiometricPrompt(
             activity,
@@ -359,7 +367,7 @@ fun PasswordVaultScreen(
                         )
                         if (hasVault && vault.isBiometricEnabled()) {
                             SpringTonalButton(
-                                text = "Unlock with biometrics",
+                                text = "Unlock with biometric / pattern",
                                 icon = Icons.Rounded.Fingerprint,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = ::launchBiometricUnlock
@@ -527,8 +535,58 @@ fun PasswordVaultScreen(
                     }) {
                         Text("Import CSV", fontSize = 12.sp, color = cs.onSurfaceVariant)
                     }
-                    TextButton(onClick = { backupExporter.launch("lazyflow-vault.lfvault") }) {
+                    TextButton(onClick = {
+                        runCatching { backupExporter.launch("lazyflow-vault.lfvault") }
+                            .onFailure { statusBanner = "No file saver available on device." }
+                    }) {
                         Text("Backup", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                    }
+                }
+                // Beginner-friendly Chrome & Google Password Manager setup card
+                var showGuide by remember { mutableStateOf(false) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(spring(stiffness = Spring.StiffnessMedium))
+                        .clip(RoundedCornerShape(LfBrand.RadiusCard))
+                        .background(cs.primaryContainer.copy(alpha = 0.55f))
+                        .clickable { showGuide = !showGuide }
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Using Chrome or Google Password Manager? Tap for 3-step setup",
+                            color = cs.onPrimaryContainer,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = cs.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp).rotate(if (showGuide) 180f else 0f)
+                        )
+                    }
+                    AnimatedVisibility(visible = showGuide) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "1. Tap 'Set Autofill' above and pick LazyFlow Passwords.\n" +
+                                    "2. In Chrome → Settings → Autofill services, choose 'Autofill using another service' (otherwise Chrome forces its own popup).\n" +
+                                    "3. To bring in your Google passwords: open passwords.google.com → Settings → Export passwords → CSV, then tap 'Import CSV' above.",
+                                color = cs.onPrimaryContainer,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                            TextButton(onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://passwords.google.com/options")))
+                                }
+                            }) {
+                                Text("Open Google Password Manager export", color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
