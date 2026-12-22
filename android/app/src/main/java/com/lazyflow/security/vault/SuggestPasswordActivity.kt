@@ -10,7 +10,6 @@ import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import androidx.activity.compose.setContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,11 +63,11 @@ import com.lazyflow.security.ui.components.SpringTonalButton
 import com.lazyflow.security.ui.theme.LazyFlowTheme
 
 /**
- * Interactive Chrome/Google-style "Strong Password" bottom sheet launched from Autofill.
- * - Upper toggle to include/exclude symbols + length stepper (10..32).
- * - Live animated strength/length meter directly BEHIND the generated password text.
- * - Copy button (Android 13+ EXTRA_IS_SENSITIVE + 30s auto-clear) + Regenerate button.
- * - "Use password" fills ALL password fields (New Password + Confirm Password) via EXTRA_AUTHENTICATION_RESULT.
+ * Clean, minimal Material 3 Expressive "Strong password" sheet.
+ * - Calm neutral surface with generous spacing (no loud green blocks hanging around).
+ * - Single Symbols toggle + compact length stepper (10..32).
+ * - Subtle hairline primary progress bar under the password showing length strength.
+ * - Copy (Android 13+ EXTRA_IS_SENSITIVE) + Regenerate + Use password (fills Password & Confirm).
  */
 class SuggestPasswordActivity : FragmentActivity() {
     companion object {
@@ -111,31 +109,21 @@ class SuggestPasswordActivity : FragmentActivity() {
                     password = NativeVault.generatePassword(length, true, true, true, symbols)
                 }
 
-                // Strength meter driven by length & symbol diversity (0f..1f)
-                val targetStrength = remember(length, includeSymbols) {
-                    val base = (length - 8) / 20f
-                    val bonus = if (includeSymbols) 0.14f else 0f
-                    (base + bonus).coerceIn(0.18f, 1f)
+                val strengthTarget = remember(length, includeSymbols) {
+                    val base = (length - 8) / 22f
+                    val bonus = if (includeSymbols) 0.12f else 0f
+                    (base + bonus).coerceIn(0.2f, 1f)
                 }
-                val strengthProgress by animateFloatAsState(
-                    targetValue = targetStrength,
-                    animationSpec = spring(stiffness = 280f),
-                    label = "strengthBar"
+                val strengthBar by animateFloatAsState(
+                    targetValue = strengthTarget,
+                    animationSpec = spring(stiffness = 300f),
+                    label = "lengthBar"
                 )
-                val strengthColor by animateColorAsState(
-                    targetValue = when {
-                        length < 12 -> Color(0xFFDC2626)
-                        length < 15 -> Color(0xFFD97706)
-                        length < 20 -> Color(0xFF16A34A)
-                        else -> Color(0xFF059669)
-                    },
-                    label = "strengthColor"
-                )
-                val strengthLabel = when {
-                    length < 12 -> "Fair · $length chars"
-                    length < 15 -> "Good · $length chars"
-                    length < 20 -> "Strong · $length chars"
-                    else -> "Very strong · $length chars"
+                val strengthText = when {
+                    length < 12 -> "Fair"
+                    length < 16 -> "Good"
+                    length < 22 -> "Strong"
+                    else -> "Very strong"
                 }
 
                 fun acceptAndFill() {
@@ -147,7 +135,7 @@ class SuggestPasswordActivity : FragmentActivity() {
                     }
                     val presentation = RemoteViews(packageName, R.layout.autofill_item).apply {
                         setTextViewText(R.id.af_title, "Strong password")
-                        setTextViewText(R.id.af_subtitle, strengthLabel)
+                        setTextViewText(R.id.af_subtitle, "$length characters")
                     }
                     val dsBuilder = Dataset.Builder(presentation)
                     passIds.forEach { pid ->
@@ -163,7 +151,7 @@ class SuggestPasswordActivity : FragmentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x88000000))
+                        .background(Color(0x70000000))
                         .clickable {
                             setResult(Activity.RESULT_CANCELED)
                             finish()
@@ -174,17 +162,16 @@ class SuggestPasswordActivity : FragmentActivity() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = false) {},
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
                         color = cs.surface,
-                        tonalElevation = 6.dp
+                        tonalElevation = 4.dp
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(horizontal = 22.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            // Drag pill
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
@@ -194,59 +181,53 @@ class SuggestPasswordActivity : FragmentActivity() {
                                     .background(cs.outlineVariant)
                             )
 
-                            // Header
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                LazyFlowLogo(size = 28.dp)
+                                LazyFlowLogo(size = 26.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         "Strong password",
                                         color = cs.onSurface,
                                         fontSize = 18.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.2).sp
                                     )
-                                    Text(
-                                        if (domain.isNotBlank()) domain else "Fills password & confirm automatically",
-                                        color = cs.onSurfaceVariant,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (domain.isNotBlank()) {
+                                        Text(
+                                            domain,
+                                            color = cs.onSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Text(
-                                    strengthLabel,
-                                    color = strengthColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
                             }
 
-                            // Upper controls: Include / Exclude Symbols + Length stepper
+                            // Clean options row: single Symbols toggle + compact length stepper
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = includeSymbols,
-                                        onClick = { regenerate(symbols = true) },
-                                        label = { Text("Symbols", fontSize = 12.sp) }
-                                    )
-                                    FilterChip(
-                                        selected = !includeSymbols,
-                                        onClick = { regenerate(symbols = false) },
-                                        label = { Text("No symbols", fontSize = 12.sp) }
-                                    )
-                                }
+                                FilterChip(
+                                    selected = includeSymbols,
+                                    onClick = { regenerate(symbols = !includeSymbols) },
+                                    label = {
+                                        Text(
+                                            if (includeSymbols) "Symbols included" else "Symbols off",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(cs.surfaceVariant.copy(alpha = 0.65f))
+                                        .background(cs.surfaceVariant.copy(alpha = 0.55f))
                                 ) {
                                     IconButton(
                                         onClick = { regenerate(newLen = length - 2) },
@@ -270,33 +251,17 @@ class SuggestPasswordActivity : FragmentActivity() {
                                 }
                             }
 
-                            // Password container with LIVE animated strength meter BEHIND the password
-                            Box(
+                            // Clean neutral password card with a subtle theme-matched hairline meter
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(62.dp)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(cs.surfaceVariant.copy(alpha = 0.5f))
+                                    .background(cs.surfaceVariant.copy(alpha = 0.45f))
                             ) {
-                                // Animated background strength bar behind password text
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(strengthProgress)
-                                        .background(strengthColor.copy(alpha = 0.18f))
-                                )
-                                // Crisp thin indicator along bottom edge
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .height(3.dp)
-                                        .fillMaxWidth(strengthProgress)
-                                        .background(strengthColor)
-                                )
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(start = 16.dp, end = 6.dp),
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -312,8 +277,9 @@ class SuggestPasswordActivity : FragmentActivity() {
                                     IconButton(onClick = { regenerate() }) {
                                         Icon(
                                             Icons.Rounded.Refresh,
-                                            contentDescription = "Generate another",
-                                            tint = cs.onSurfaceVariant
+                                            contentDescription = "New password",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     IconButton(onClick = {
@@ -322,23 +288,43 @@ class SuggestPasswordActivity : FragmentActivity() {
                                     }) {
                                         Icon(
                                             if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                            contentDescription = "Copy password",
-                                            tint = if (copied) strengthColor else cs.primary
+                                            contentDescription = "Copy",
+                                            tint = cs.primary,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
+                                // Subtle 2.5dp theme-matched strength hairline
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(2.5.dp)
+                                        .background(cs.outlineVariant.copy(alpha = 0.4f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(strengthBar)
+                                            .height(2.5.dp)
+                                            .background(cs.primary)
+                                    )
+                                }
                             }
 
-                            // Primary actions
+                            Text(
+                                text = "$strengthText · $length characters" + if (copied) " · Copied" else "",
+                                color = cs.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 SpringTonalButton(
-                                    text = if (copied) "Copied" else "Copy",
+                                    text = "Cancel",
                                     onClick = {
-                                        vault.copySensitive("Strong password", password)
-                                        copied = true
+                                        setResult(Activity.RESULT_CANCELED)
+                                        finish()
                                     }
                                 )
                                 SpringPillButton(

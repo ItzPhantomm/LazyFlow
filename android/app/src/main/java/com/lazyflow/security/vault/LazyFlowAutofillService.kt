@@ -21,13 +21,12 @@ import com.lazyflow.security.R
 import com.lazyflow.security.core.NativeEngine
 
 /**
- * Chrome-style native Android AutofillService (Android 8.0+ / Android 13+).
- * - Custom rounded Material 3 autofill dropdown rows with LazyFlow icon, title, and subtitle.
- * - Matches saved logins & passkeys by web domain or Android package.
- * - "Use strong password" fills BOTH New Password and Confirm Password (all password inputs in form).
- * - Launches the editable Chrome-style SavePasswordActivity bottom sheet on form save.
+ * Smart, uncluttered native Android AutofillService (Android 8.0+ / Android 13+).
+ * - On SIGN-UP forms or when no saved login exists: shows only the clean "Strong password" option.
+ * - On SIGN-IN forms with saved logins: shows only the matching login(s) (or Unlock if locked).
+ * - Tapping "Strong password" launches the clean Material 3 SuggestPasswordActivity and fills ALL password fields.
+ * - Submitting a login/signup opens the minimal Material 3 SavePasswordActivity sheet.
  * - Anti-phishing refusal: blocks autofilling passwords into flagged phishing/IP-logger sites.
- * - One-tap Unlock LazyFlow Passwords when vault is locked.
  */
 class LazyFlowAutofillService : AutofillService() {
 
@@ -50,6 +49,28 @@ class LazyFlowAutofillService : AutofillService() {
         }
     }
 
+    private fun buildStrongPasswordDataset(form: ParsedForm, domain: String?): Dataset {
+        val suggestIntent = Intent(this, SuggestPasswordActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putParcelableArrayListExtra(
+                SuggestPasswordActivity.EXTRA_PASS_IDS,
+                ArrayList(form.passwordIds)
+            )
+            putExtra(SuggestPasswordActivity.EXTRA_DOMAIN, domain.orEmpty())
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pi = PendingIntent.getActivity(this, 702, suggestIntent, flags)
+        val detail = if (form.passwordIds.size > 1) "Password & confirm" else domain?.ifBlank { "Generate" } ?: "Generate"
+        return Dataset.Builder(autofillRow("Strong password", detail)).apply {
+            setAuthentication(pi.intentSender)
+            form.passwordIds.forEach { pid -> setValue(pid, null) }
+        }.build()
+    }
+
     override fun onFillRequest(
         request: FillRequest,
         cancellationSignal: CancellationSignal,
@@ -65,20 +86,15 @@ class LazyFlowAutofillService : AutofillService() {
             return
         }
 
-        // Anti-phishing autofill guard: never leak credentials into a flagged phishing site!
         val domain = form.webDomain
         if (!domain.isNullOrBlank()) {
             val check = NativeEngine.checkUrl("https://$domain")
             if (check.isRisky) {
-                val warnView = autofillRow(
-                    "Autofill blocked by LazyFlow",
-                    "Flagged as ${check.threatType} on $domain"
-                )
-                val builder = FillResponse.Builder()
-                val ds = Dataset.Builder(warnView)
-                form.passwordIds.forEach { ds.setValue(it, null) }
-                builder.addDataset(ds.build())
-                callback.onSuccess(builder.build())
+                val warnView = autofillRow("Blocked by LazyFlow", check.threatType)
+                val ds = Dataset.Builder(warnView).apply {
+                    form.passwordIds.forEach { setValue(it, null) }
+                }.build()
+                callback.onSuccess(FillResponse.Builder().addDataset(ds).build())
                 return
             }
         }
@@ -86,90 +102,67 @@ class LazyFlowAutofillService : AutofillService() {
         val respBuilder = FillResponse.Builder()
         var addedAny = false
         val entries = VaultManager.cachedEntries
-
-        if (entries == null) {
-            // Vault is locked — offer a clean one-tap unlock entry.
-            val unlockView = autofillRow(
-                "Unlock LazyFlow Passwords",
-                "Tap to unlock with biometrics or pattern"
-            )
-            val intent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val pi = PendingIntent.getActivity(this, 701, intent, flags)
-            val ds = Dataset.Builder(unlockView).apply {
-                setAuthentication(pi.intentSender)
-                form.usernameId?.let { setValue(it, null) }
-                form.passwordIds.forEach { setValue(it, null) }
-            }
-            respBuilder.addDataset(ds.build())
-            addedAny = true
-        } else {
-            val matches = entries.filter { e ->
+        val matches = if (entries != null) {
+            entries.filter { e ->
                 (e.entryType == "password" || e.entryType == "passkey") && (
                     (!domain.isNullOrBlank() && e.url.contains(domain, ignoreCase = true)) ||
                         (!form.packageName.isNullOrBlank() && e.packageName == form.packageName) ||
                         (!domain.isNullOrBlank() && e.title.contains(domain.substringBefore('.'), ignoreCase = true))
                     )
-            }.take(5)
+            }.take(4)
+        } else {
+            emptyList()
+        }
 
-            for (entry in matches) {
-                val subtitle = if (entry.entryType == "passkey") {
-                    "Passkey · ${entry.username.ifBlank { domain.orEmpty() }}"
+        when {
+            // 1. Signup form -> prioritize ONLY the clean Strong password sheet
+            form.looksLikeSignup && form.passwordIds.isNotEmpty() -> {
+                respBuilder.addDataset(buildStrongPasswordDataset(form, domain))
+                addedAny = true
+            }
+            // 2. Unlocked and saved logins exist -> show matching login(s) cleanly
+            matches.isNotEmpty() -> {
+                for (entry in matches) {
+                    val subtitle = if (entry.entryType == "passkey") {
+                        "Passkey · ${entry.username}"
+                    } else {
+                        entry.username.ifBlank { domain.orEmpty() }
+                    }
+                    val ds = Dataset.Builder(autofillRow(entry.title, subtitle))
+                    form.usernameId?.let { ds.setValue(it, AutofillValue.forText(entry.username)) }
+                    if (entry.entryType == "password" && entry.password.isNotEmpty()) {
+                        form.primaryPasswordId?.let { ds.setValue(it, AutofillValue.forText(entry.password)) }
+                    }
+                    respBuilder.addDataset(ds.build())
+                    addedAny = true
+                }
+            }
+            // 3. Vault is unlocked but NO saved login exists for this site -> suggest Strong password directly
+            entries != null && form.passwordIds.isNotEmpty() -> {
+                respBuilder.addDataset(buildStrongPasswordDataset(form, domain))
+                addedAny = true
+            }
+            // 4. Vault is locked on a sign-in form -> single clean Unlock row (no duplicate clutter)
+            entries == null -> {
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 } else {
-                    entry.username.ifBlank { entry.url }
+                    PendingIntent.FLAG_UPDATE_CURRENT
                 }
-                val presentation = autofillRow(entry.title, subtitle)
-                val ds = Dataset.Builder(presentation)
-                form.usernameId?.let { ds.setValue(it, AutofillValue.forText(entry.username)) }
-                if (entry.entryType == "password" && entry.password.isNotEmpty()) {
-                    // Fill primary password field (and confirm if signup)
-                    form.primaryPasswordId?.let { ds.setValue(it, AutofillValue.forText(entry.password)) }
-                }
-                respBuilder.addDataset(ds.build())
+                val pi = PendingIntent.getActivity(this, 701, intent, flags)
+                val ds = Dataset.Builder(autofillRow("LazyFlow Passwords", "Unlock vault")).apply {
+                    setAuthentication(pi.intentSender)
+                    form.usernameId?.let { setValue(it, null) }
+                    form.passwordIds.forEach { setValue(it, null) }
+                }.build()
+                respBuilder.addDataset(ds)
                 addedAny = true
             }
         }
 
-        // Chrome-style interactive "Strong password" suggestion sheet (with symbol toggle, meter, copy, & dual-fill).
-        if (form.passwordIds.isNotEmpty()) {
-            val suggestIntent = Intent(this, SuggestPasswordActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putParcelableArrayListExtra(
-                    SuggestPasswordActivity.EXTRA_PASS_IDS,
-                    ArrayList(form.passwordIds)
-                )
-                putExtra(SuggestPasswordActivity.EXTRA_DOMAIN, domain.orEmpty())
-            }
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val pi = PendingIntent.getActivity(this, 702, suggestIntent, flags)
-            val title = "Strong password"
-            val detail = if (form.passwordIds.size > 1) {
-                "Tap to customize · fills password & confirm"
-            } else {
-                "Tap to customize · symbols, meter & copy"
-            }
-            val suggestView = autofillRow(title, detail)
-            val ds = Dataset.Builder(suggestView).apply {
-                setAuthentication(pi.intentSender)
-                form.passwordIds.forEach { pid ->
-                    setValue(pid, null)
-                }
-            }
-            respBuilder.addDataset(ds.build())
-            addedAny = true
-        }
-
-        // Ask Android to trigger onSaveRequest when the user submits the form.
         val saveIds = buildList {
             form.usernameId?.let(::add)
             addAll(form.passwordIds)
@@ -218,7 +211,6 @@ class LazyFlowAutofillService : AutofillService() {
             putExtra(SavePasswordActivity.EXTRA_PASS, form.passwordValue)
         }
 
-        // Acknowledge Android's save request cleanly and show our editable Chrome-style bottom sheet.
         callback.onSuccess()
         runCatching { startActivity(sheetIntent) }
     }

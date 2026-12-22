@@ -20,12 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Password
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,8 +59,10 @@ import com.lazyflow.security.ui.theme.LazyFlowTheme
 import java.util.UUID
 
 /**
- * Minimal Material 3 Expressive "Save password?" bottom sheet matching LazyFlow's design system.
- * Shows clean Email/Username + Password fields, optional Passkey toggle with biometric/pattern save.
+ * Clean, minimal Material 3 Expressive "Save password?" bottom sheet.
+ * - Shows email/username and password cleanly with a reveal eye icon.
+ * - Dedicated "Suggest a strong password" button BELOW the password field.
+ * - Subtle "Save as passkey" action for biometric/pattern-protected passkeys.
  */
 class SavePasswordActivity : FragmentActivity() {
     companion object {
@@ -152,7 +153,7 @@ class SavePasswordActivity : FragmentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x88000000))
+                        .background(Color(0x70000000))
                         .clickable { finish() },
                     contentAlignment = Alignment.BottomCenter
                 ) {
@@ -160,17 +161,16 @@ class SavePasswordActivity : FragmentActivity() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = false) {},
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
                         color = cs.surface,
-                        tonalElevation = 6.dp
+                        tonalElevation = 4.dp
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                                .padding(horizontal = 22.dp, vertical = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Drag pill
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
@@ -180,16 +180,16 @@ class SavePasswordActivity : FragmentActivity() {
                                     .background(cs.outlineVariant)
                             )
 
-                            // Header
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                LazyFlowLogo(size = 28.dp)
+                                LazyFlowLogo(size = 26.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         if (saveAsPasskey) "Save passkey?" else "Save password?",
                                         color = cs.onSurface,
                                         fontSize = 18.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.2).sp
                                     )
                                     if (domainLabel.isNotBlank()) {
                                         Text(
@@ -200,20 +200,6 @@ class SavePasswordActivity : FragmentActivity() {
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(
-                                        selected = !saveAsPasskey,
-                                        onClick = { saveAsPasskey = false },
-                                        leadingIcon = { Icon(Icons.Rounded.Password, null, Modifier.size(15.dp)) },
-                                        label = { Text("Login", fontSize = 11.sp) }
-                                    )
-                                    FilterChip(
-                                        selected = saveAsPasskey,
-                                        onClick = { saveAsPasskey = true },
-                                        leadingIcon = { Icon(Icons.Rounded.Key, null, Modifier.size(15.dp)) },
-                                        label = { Text("Key", fontSize = 11.sp) }
-                                    )
                                 }
                             }
 
@@ -239,18 +225,11 @@ class SavePasswordActivity : FragmentActivity() {
                                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
                                     visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
                                     trailingIcon = {
-                                        Row {
-                                            IconButton(onClick = {
-                                                password = NativeVault.generatePassword(18, true, true, true, true)
-                                            }) {
-                                                Icon(Icons.Rounded.Refresh, contentDescription = "Regenerate")
-                                            }
-                                            IconButton(onClick = { reveal = !reveal }) {
-                                                Icon(
-                                                    if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                    contentDescription = "Show/hide password"
-                                                )
-                                            }
+                                        IconButton(onClick = { reveal = !reveal }) {
+                                            Icon(
+                                                if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = "Show or hide password"
+                                            )
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -268,7 +247,43 @@ class SavePasswordActivity : FragmentActivity() {
                                 )
                             }
 
-                            Spacer(Modifier.height(2.dp))
+                            // Dedicated action row BELOW the password field (clean, uncluttered)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!saveAsPasskey) {
+                                    TextButton(onClick = {
+                                        password = NativeVault.generatePassword(18, true, true, true, true)
+                                        reveal = true
+                                    }) {
+                                        Icon(
+                                            Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Suggest strong password", fontSize = 12.sp)
+                                    }
+                                } else {
+                                    Spacer(Modifier.width(1.dp))
+                                }
+
+                                TextButton(onClick = { saveAsPasskey = !saveAsPasskey }) {
+                                    Icon(
+                                        Icons.Rounded.Key,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (saveAsPasskey) "Use password" else "Save as passkey",
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth()
