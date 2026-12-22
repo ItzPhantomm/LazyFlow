@@ -1,0 +1,22 @@
+<!-- LazyFlow v1.3.0 — Faceted geometric prism shield mark -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <group
+        android:scaleX="0.60"
+        android:scaleY="0.60"
+        android:pivotX="128"
+        android:pivotY="128">
+        <path
+            android:fillColor="#2563EB"
+            android:pathData="M128,24 L42,66 V126 C42,178 82,214 128,234 V24 Z" />
+        <path
+            android:fillColor="#06B6D4"
+            android:pathData="M128,24 L214,66 V126 C214,178 174,214 128,234 V24 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M128,84 L158,122 L128,164 L98,122 Z" />
+    </group>
+</vector>

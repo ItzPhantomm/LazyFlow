@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">LazyFlow</string>
+    <string name="accessibility_service_description">Opt-in read-only link guard. Detects phishing, scam, and cryptomining URLs locally in Rust without modifying text, reading password fields, or sending data off your device.</string>
+</resources>

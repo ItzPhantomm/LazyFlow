@@ -1,0 +1,297 @@
+package com.lazyflow.security.data
+
+import android.content.Context
+import com.lazyflow.security.core.DnsBlockEntry
+import com.lazyflow.security.core.QuarantineEntry
+import com.lazyflow.security.core.ScanEvent
+import com.lazyflow.security.core.ScanSummary
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+class SecurityStore(private val context: Context) {
+    private val prefs = context.getSharedPreferences("lazyflow_security_store", Context.MODE_PRIVATE)
+    private val vaultDir = File(context.filesDir, "quarantine_vault").apply { mkdirs() }
+
+    fun getAllowlist(): Set<String> = prefs.getStringSet("allowlist", emptySet())?.toSet() ?: emptySet()
+
+    fun isOnboardingDone(): Boolean = prefs.getBoolean("onboarding_done", false)
+    fun setOnboardingDone(done: Boolean) = prefs.edit().putBoolean("onboarding_done", done).apply()
+
+    // Theme mode: "dynamic" (Material You wallpaper), "dark", "light", "green"
+    fun getThemeMode(): String = prefs.getString("theme_mode", "dynamic") ?: "dynamic"
+    fun setThemeMode(mode: String) = prefs.edit().putString("theme_mode", mode).apply()
+
+    fun isRealtimeProtectionEnabled(): Boolean = prefs.getBoolean("realtime_enabled", true)
+    fun setRealtimeProtectionEnabled(enabled: Boolean) = prefs.edit().putBoolean("realtime_enabled", enabled).apply()
+
+    fun isAdBlockerEnabled(): Boolean = prefs.getBoolean("adblock_enabled", true)
+    fun setAdBlockerEnabled(enabled: Boolean) = prefs.edit().putBoolean("adblock_enabled", enabled).apply()
+
+    fun isSponsorBlockerEnabled(): Boolean = prefs.getBoolean("sponsorblock_enabled", true)
+    fun setSponsorBlockerEnabled(enabled: Boolean) = prefs.edit().putBoolean("sponsorblock_enabled", enabled).apply()
+
+    // Advanced Configuration: Smart DNS Rotator, Privacy Enhancer (Smart Restrict), IP Relay Config
+    fun isDnsRotatorEnabled(): Boolean = prefs.getBoolean("dns_rotator_enabled", true)
+    fun setDnsRotatorEnabled(enabled: Boolean) = prefs.edit().putBoolean("dns_rotator_enabled", enabled).apply()
+
+    fun getCustomDns(): String = prefs.getString("custom_dns", "") ?: ""
+    fun setCustomDns(ip: String) = prefs.edit().putString("custom_dns", ip.trim()).apply()
+
+    fun isPrivacyEnhancerEnabled(): Boolean = prefs.getBoolean("privacy_enhancer_enabled", true)
+    fun setPrivacyEnhancerEnabled(enabled: Boolean) = prefs.edit().putBoolean("privacy_enhancer_enabled", enabled).apply()
+
+    fun getIpProxyEndpoint(): String = prefs.getString("ip_proxy_endpoint", "") ?: ""
+    fun setIpProxyEndpoint(endpoint: String) = prefs.edit().putString("ip_proxy_endpoint", endpoint.trim()).apply()
+
+    // v1.6.0 Advanced protections
+    fun isNsfwBlockEnabled(): Boolean = prefs.getBoolean("nsfw_block_enabled", false)
+    fun setNsfwBlockEnabled(enabled: Boolean) = prefs.edit().putBoolean("nsfw_block_enabled", enabled).apply()
+
+    fun isPingOptimizerEnabled(): Boolean = prefs.getBoolean("ping_optimizer_enabled", true)
+    fun setPingOptimizerEnabled(enabled: Boolean) = prefs.edit().putBoolean("ping_optimizer_enabled", enabled).apply()
+
+    fun isAutoRejectCookiesEnabled(): Boolean = prefs.getBoolean("auto_reject_cookies", true)
+    fun setAutoRejectCookiesEnabled(enabled: Boolean) = prefs.edit().putBoolean("auto_reject_cookies", enabled).apply()
+
+    fun isBrowserShieldEnabled(): Boolean = prefs.getBoolean("browser_shield_enabled", true)
+    fun setBrowserShieldEnabled(enabled: Boolean) = prefs.edit().putBoolean("browser_shield_enabled", enabled).apply()
+
+    fun isScreenOverlayGuardEnabled(): Boolean = prefs.getBoolean("overlay_guard_enabled", true)
+    fun setScreenOverlayGuardEnabled(enabled: Boolean) = prefs.edit().putBoolean("overlay_guard_enabled", enabled).apply()
+
+    fun getFastestDns(): String = prefs.getString("fastest_dns", "1.1.1.1") ?: "1.1.1.1"
+    fun setFastestDns(ip: String) = prefs.edit().putString("fastest_dns", ip).apply()
+
+    fun isDnsShieldDesired(): Boolean = prefs.getBoolean("dns_shield_desired", false)
+    fun setDnsShieldDesired(desired: Boolean) = prefs.edit().putBoolean("dns_shield_desired", desired).apply()
+
+    fun getLastFeedUpdateMs(): Long = prefs.getLong("last_feed_update_ms", 0L)
+    fun setLastFeedUpdateMs(ms: Long) = prefs.edit().putLong("last_feed_update_ms", ms).apply()
+
+    fun getFakeFingerprintSeed(): String {
+        val existing = prefs.getString("fake_fp_seed", null)
+        if (!existing.isNullOrBlank()) return existing
+        val generated = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"
+        prefs.edit().putString("fake_fp_seed", generated).apply()
+        return generated
+    }
+
+    fun regenerateFakeFingerprint(): String {
+        val profiles = listOf(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36",
+            "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 Chrome/125.0.0.0 Mobile Safari/537.36",
+            "Mozilla/5.0 (Android 14; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0",
+            "Mozilla/5.0 (Linux; Android 14; Pixel 7a) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
+        )
+        val picked = profiles[(System.currentTimeMillis() % profiles.size).toInt()]
+        prefs.edit().putString("fake_fp_seed", picked).apply()
+        return picked
+    }
+
+    fun addAllowlist(item: String) {
+        val next = getAllowlist().toMutableSet().apply { add(item) }
+        prefs.edit().putStringSet("allowlist", next).apply()
+    }
+
+    fun removeAllowlist(item: String) {
+        val next = getAllowlist().toMutableSet().apply { remove(item) }
+        prefs.edit().putStringSet("allowlist", next).apply()
+    }
+
+    fun isAllowlisted(item: String): Boolean = getAllowlist().contains(item)
+
+    fun saveLastSummary(summary: ScanSummary) {
+        val obj = JSONObject().apply {
+            put("totalScanned", summary.totalScanned)
+            put("appsScanned", summary.appsScanned)
+            put("filesScanned", summary.filesScanned)
+            put("findingsCount", summary.findingsCount)
+            put("durationMs", summary.durationMs)
+            put("timestampMs", summary.timestampMs)
+        }
+        prefs.edit().putString("last_summary", obj.toString()).apply()
+    }
+
+    fun getLastSummary(): ScanSummary {
+        val raw = prefs.getString("last_summary", null) ?: return ScanSummary()
+        return try {
+            val obj = JSONObject(raw)
+            ScanSummary(
+                totalScanned = obj.optInt("totalScanned"),
+                appsScanned = obj.optInt("appsScanned"),
+                filesScanned = obj.optInt("filesScanned"),
+                findingsCount = obj.optInt("findingsCount"),
+                durationMs = obj.optLong("durationMs"),
+                timestampMs = obj.optLong("timestampMs")
+            )
+        } catch (_: Exception) {
+            ScanSummary()
+        }
+    }
+
+    fun getEvents(): List<ScanEvent> {
+        val raw = prefs.getString("events", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        ScanEvent(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            subtitle = o.optString("subtitle"),
+                            level = o.optString("level"),
+                            timestampMs = o.optLong("timestampMs")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun logEvent(title: String, subtitle: String, level: String) {
+        val current = getEvents().toMutableList()
+        current.add(
+            0,
+            ScanEvent(
+                id = UUID.randomUUID().toString(),
+                title = title,
+                subtitle = subtitle,
+                level = level,
+                timestampMs = System.currentTimeMillis()
+            )
+        )
+        val trimmed = current.take(40)
+        val arr = JSONArray()
+        trimmed.forEach {
+            arr.put(JSONObject().apply {
+                put("id", it.id)
+                put("title", it.title)
+                put("subtitle", it.subtitle)
+                put("level", it.level)
+                put("timestampMs", it.timestampMs)
+            })
+        }
+        prefs.edit().putString("events", arr.toString()).apply()
+    }
+
+    fun getDnsBlocks(): List<DnsBlockEntry> {
+        val raw = prefs.getString("dns_blocks", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        DnsBlockEntry(
+                            domain = o.optString("domain"),
+                            ruleId = o.optString("ruleId"),
+                            reason = o.optString("reason"),
+                            timestampMs = o.optLong("timestampMs")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun logDnsBlock(domain: String, ruleId: String, reason: String) {
+        val current = getDnsBlocks().toMutableList()
+        current.add(0, DnsBlockEntry(domain, ruleId, reason, System.currentTimeMillis()))
+        val arr = JSONArray()
+        current.take(60).forEach {
+            arr.put(JSONObject().apply {
+                put("domain", it.domain)
+                put("ruleId", it.ruleId)
+                put("reason", it.reason)
+                put("timestampMs", it.timestampMs)
+            })
+        }
+        prefs.edit().putString("dns_blocks", arr.toString()).apply()
+    }
+
+    fun getQuarantine(): List<QuarantineEntry> {
+        val raw = prefs.getString("quarantine", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        QuarantineEntry(
+                            id = o.optString("id"),
+                            originalName = o.optString("originalName"),
+                            sha256 = o.optString("sha256"),
+                            reason = o.optString("reason"),
+                            score = o.optDouble("score", 0.0).toFloat(),
+                            timestampMs = o.optLong("timestampMs"),
+                            vaultPath = o.optString("vaultPath")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Safe non-destructive quarantine copy: isolates an obfuscated copy inside LazyFlow's
+     * private non-executable app storage without touching the user's original file.
+     */
+    fun quarantineBytesCopy(name: String, bytes: ByteArray, sha256: String, reason: String, score: Float): QuarantineEntry {
+        val id = UUID.randomUUID().toString()
+        val dest = File(vaultDir, "$id.lfq")
+        // Simple XOR isolation wrapper so the isolated bytes cannot be executed as a binary/APK.
+        val key: Byte = 0x5A
+        val isolated = ByteArray(bytes.size) { i -> (bytes[i].toInt() xor key.toInt()).toByte() }
+        dest.writeBytes(isolated)
+        dest.setExecutable(false, false)
+
+        val entry = QuarantineEntry(
+            id = id,
+            originalName = name,
+            sha256 = sha256,
+            reason = reason,
+            score = score,
+            timestampMs = System.currentTimeMillis(),
+            vaultPath = dest.absolutePath
+        )
+        val next = getQuarantine().toMutableList().apply { add(0, entry) }
+        saveQuarantineList(next)
+        logEvent("Isolated copy", "$name placed in private vault", "caution")
+        return entry
+    }
+
+    fun deleteQuarantineEntry(id: String) {
+        val list = getQuarantine()
+        val target = list.firstOrNull { it.id == id }
+        if (target != null) {
+            runCatching { File(target.vaultPath).delete() }
+        }
+        saveQuarantineList(list.filterNot { it.id == id })
+    }
+
+    private fun saveQuarantineList(list: List<QuarantineEntry>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().apply {
+                put("id", it.id)
+                put("originalName", it.originalName)
+                put("sha256", it.sha256)
+                put("reason", it.reason)
+                put("score", it.score.toDouble())
+                put("timestampMs", it.timestampMs)
+                put("vaultPath", it.vaultPath)
+            })
+        }
+        prefs.edit().putString("quarantine", arr.toString()).apply()
+    }
+}

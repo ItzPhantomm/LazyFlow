@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>LazyFlow</title>
+  <!-- Modern geometric faceted shield-prism mark (inspired by Proton / 1Password / Linear precision) -->
+  <!-- Left faceted wing -->
+  <path fill="#2563EB" d="M128 24 L42 66 V126 C42 178 82 214 128 234 V24 Z"/>
+  <!-- Right faceted wing (brighter teal-cyan for effortless dimension) -->
+  <path fill="#06B6D4" d="M128 24 L214 66 V126 C214 178 174 214 128 234 V24 Z"/>
+  <!-- Clean inner diamond aperture (negative-space precision core) -->
+  <path fill="#0F172A" fill-opacity="0.16" d="M128 68 L172 122 L128 182 L84 122 Z"/>
+  <path fill="#FFFFFF" d="M128 84 L158 122 L128 164 L98 122 Z"/>
+</svg>

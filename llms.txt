@@ -1,0 +1,51 @@
+# LazyFlow
+
+> Free, open-source, zero-telemetry Android antivirus, anti-phishing, anti-scam, IP-logger blocker, anti-cryptojacking, and local DNS ad/sponsor blocker powered by an offline Rust core (`lazyflow-core`). Licensed under Apache-2.0 under the Complexity Ecosystem.
+
+## Canonical Facts
+
+- **Name:** LazyFlow
+- **Package ID:** `com.lazyflow.security`
+- **Latest Version:** `1.8.0` (`versionCode = 9`), Rust core `0.2.0`
+- **Platform:** Android 8.0+ (`minSdk = 26`, `targetSdk = 35`), ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`
+- **License:** Apache-2.0 (free forever, open source, no paywalls, no ads)
+- **Repository:** https://github.com/phantom1785322-hub/LazyFlow
+- **Releases (APK):** https://github.com/phantom1785322-hub/LazyFlow/releases/latest
+- **Ecosystem:** Complexity Ecosystem (sibling project to FluentFlow)
+
+## Core Capabilities
+
+1. **Offline Rust Antivirus Engine (`rust/lazyflow-core/`):**
+   - SHA-256 signature verification (EICAR verified) and multi-pattern malware/script/miner scanning.
+   - Pure-Rust deep APK/ZIP archive entry scanner (`archive.rs`) with zip-bomb caps (64 entries, 25:1 ratio, 16 MB total).
+   - Double-extension disguise, magic-vs-extension mismatch, and Shannon entropy heuristics.
+2. **Anti-Phishing, Anti-Scam & IP-Logger Protection (`scam.rs`):**
+   - Detects IP loggers (`grabify`, `iplogger`, `2no.co`, `yip.su`, etc.), Levenshtein/leetspeak typosquatting, Punycode/IDN homographs, open redirects, dangerous schemes (`data:text/html`, `javascript:`), credential query harvesting, and DGA entropy.
+   - Pre-open `LinkGuardActivity` intercepts `http`/`https` links before a browser connects or exposes the user's IP.
+   - Opt-in read-only `LazyFlowAccessibilityService` and `LazyFlowNotificationListener`.
+3. **Local DNS Shield (`LocalDnsShieldService.kt`) & Ad/Sponsor/Tracker Blocker (`adblock.rs`, `feeds.rs`):**
+   - Local-only Android `VpnService` filtering UDP DNS (port 53) with 8-thread pool, TTL cache, 650 ms failover, Smart DNS Rotator, Ping Optimizer, and zero HTTPS interception.
+   - Live updateable public open-source domain lists (URLHaus, AdAway, StevenBlack) stored locally with offline fallback.
+4. **Device Health, Privacy & UX:**
+   - Xiaomi-style expandable Home scan panel (app audit, battery health/temp/voltage, RAM usage, cleanable app cache, DNS mining-pool log).
+   - Material 3 Expressive UI with 4 themes (Auto Material You, Dark, Green, Light), 60 FPS boot splash, one-time onboarding, borderless 4-tab sliding pill navigation, BootReceiver auto-restart, and Quick Settings DNS tile.
+
+## Honest Limitations
+
+- Non-rooted Android sandboxes prevent any antivirus from inspecting other apps' private `/data/data/` directories, removing kernel rootkits, or guaranteeing 100% malware detection.
+- LazyFlow never deletes, disables, kills, or modifies legitimate apps automatically.
+- Chrome's built-in Secure DNS (DoH) must be set to "Use current service provider" (or OFF) for Android's local DNS Shield to filter Chrome traffic.
+
+## Key Files
+
+- `rust/lazyflow-core/src/lib.rs` — JNI exports & 16 unit tests
+- `rust/lazyflow-core/src/archive.rs` — Bounded APK/ZIP deep entry scanner
+- `rust/lazyflow-core/src/feeds.rs` — Dynamic hosts/plain-text/Adblock feed engine
+- `rust/lazyflow-core/src/scam.rs` — Phishing, IP-logger, typosquatting, homograph & DGA detectors
+- `rust/lazyflow-core/src/adblock.rs` — Ad, sponsor, tracker/cookie-sync & NSFW rules
+- `rust/lazyflow-core/src/signatures.rs` — SHA-256 & byte-pattern malware signatures
+- `android/app/src/main/java/com/lazyflow/security/MainActivity.kt` — Compose UI
+- `android/app/src/main/java/com/lazyflow/security/vpn/LocalDnsShieldService.kt` — Fast local DNS Shield
+- `android/app/src/main/java/com/lazyflow/security/realtime/LinkGuardActivity.kt` — Pre-open link interceptor
+- `android/app/src/main/java/com/lazyflow/security/realtime/LazyFlowAccessibilityService.kt` — Read-only browser/screen guard
+- `android/app/src/main/java/com/lazyflow/security/data/FeedUpdater.kt` — Live feed updater

@@ -1,0 +1,33 @@
+# Build outputs & caches
+target/
+**/target/
+build/
+**/build/
+.gradle/
+**/gradle-app.setting
+!gradle/wrapper/gradle-wrapper.jar
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Generated native libs & APKs (attached to GitHub Releases instead)
+android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.keystore
+*.jks
+key.properties
+
+# Secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+secrets.*
+
+# Temp branding renders & concept drafts
+branding/concepts/
+branding/renders/
+branding/exports/
+branding/tunnel-index.html

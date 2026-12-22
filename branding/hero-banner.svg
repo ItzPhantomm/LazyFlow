@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1018"/>
+      <stop offset="55%" stop-color="#101826"/>
+      <stop offset="100%" stop-color="#0D1924"/>
+    </linearGradient>
+    <radialGradient id="glowL" cx="18%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowR" cx="84%" cy="28%" r="36%">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="420" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="28" fill="url(#glowL)"/>
+  <rect width="1200" height="420" rx="28" fill="url(#glowR)"/>
+  <rect x="1" y="1" width="1198" height="418" rx="27" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+  <!-- Faceted Prism Shield Logo -->
+  <g transform="translate(88 94) scale(0.9)">
+    <path fill="#2563EB" d="M128 24 L42 66 V126 C42 178 82 214 128 234 V24 Z"/>
+    <path fill="#06B6D4" d="M128 24 L214 66 V126 C214 178 174 214 128 234 V24 Z"/>
+    <path fill="#0F172A" fill-opacity="0.16" d="M128 68 L172 122 L128 182 L84 122 Z"/>
+    <path fill="#FFFFFF" d="M128 84 L158 122 L128 164 L98 122 Z"/>
+  </g>
+
+  <!-- Brand & Copy -->
+  <g font-family="Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+    <text x="372" y="168" fill="#F1F5F9" font-size="82" font-weight="700" letter-spacing="-3">LazyFlow</text>
+    <text x="376" y="218" fill="#94A3B8" font-size="26" font-weight="400">Open-source Android antivirus, anti-phishing, DNS shield &amp; ad blocker.</text>
+    <text x="376" y="256" fill="#64748B" font-size="21" font-weight="400">Powered by a fast offline Rust core · Non-destructive · Zero telemetry.</text>
+
+    <!-- Feature Pills -->
+    <g transform="translate(376 292)" font-size="16" font-weight="600">
+      <rect x="0" y="0" width="132" height="38" rx="19" fill="#1E293B" stroke="#334155"/>
+      <text x="66" y="25" fill="#60A5FA" text-anchor="middle">Rust Core</text>
+
+      <rect x="146" y="0" width="166" height="38" rx="19" fill="#1E293B" stroke="#334155"/>
+      <text x="229" y="25" fill="#22D3EE" text-anchor="middle">IP-Logger Guard</text>
+
+      <rect x="326" y="0" width="174" height="38" rx="19" fill="#1E293B" stroke="#334155"/>
+      <text x="413" y="25" fill="#34D399" text-anchor="middle">Local DNS Shield</text>
+
+      <rect x="514" y="0" width="142" height="38" rx="19" fill="#1E293B" stroke="#334155"/>
+      <text x="585" y="25" fill="#CBD5E1" text-anchor="middle">Apache-2.0</text>
+    </g>
+  </g>
+
+  <text x="1142" y="384" fill="#475569" font-size="14" font-weight="500" text-anchor="end" font-family="system-ui, sans-serif">Complexity Ecosystem · Free Forever · Open by Design</text>
+</svg>

@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>LazyFlow (Mono)</title>
+  <path fill-rule="evenodd" fill="#000000" d="M128 24 L214 66 V126 C214 178 174 214 128 234 C82 214 42 178 42 126 V66 L128 24 Z M128 84 L98 122 L128 164 L158 122 L128 84 Z"/>
+</svg>

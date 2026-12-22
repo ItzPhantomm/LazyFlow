@@ -1,0 +1,1 @@
+-keep class com.lazyflow.security.core.NativeEngine { *; }

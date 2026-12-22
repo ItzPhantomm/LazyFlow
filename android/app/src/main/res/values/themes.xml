@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.LazyFlow" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#0E1211</item>
+        <item name="android:navigationBarColor">#131817</item>
+        <item name="android:windowBackground">#0E1211</item>
+    </style>
+</resources>
