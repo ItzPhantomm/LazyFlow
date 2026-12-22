@@ -28,11 +28,13 @@ Unlike noisy antivirus apps filled with ads, subscriptions, or scareware popups,
 ## Screenshots
 
 <p align="center">
-  <img src="./branding/screenshots/home.jpg" width="260" alt="LazyFlow Home screen with live protection posture and threat log" />
+  <img src="./branding/screenshots/overview.jpg" width="200" alt="LazyFlow overview screen" />
   &nbsp;&nbsp;
-  <img src="./branding/screenshots/scan.jpg" width="260" alt="LazyFlow Security Scan with app audit, APK/file scan, and all-files deep storage scan" />
+  <img src="./branding/screenshots/home.jpg" width="200" alt="LazyFlow Home screen with live protection posture and threat log" />
   &nbsp;&nbsp;
-  <img src="./branding/screenshots/settings.jpg" width="260" alt="LazyFlow Settings with Material You themes, permissions checklist, DNS rotator, and ad/sponsor blocker" />
+  <img src="./branding/screenshots/scan.jpg" width="200" alt="LazyFlow Security Scan with app audit, APK/file scan, and all-files deep storage scan" />
+  &nbsp;&nbsp;
+  <img src="./branding/screenshots/settings.jpg" width="200" alt="LazyFlow Settings with Material You themes, permissions checklist, DNS rotator, and ad/sponsor blocker" />
 </p>
 
 ---
