@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><strong>Download APK (v3.0.1)</strong></a> ·
+  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><strong>Download APK (v3.0.2)</strong></a> ·
   <a href="./ARCHITECTURE.md">Architecture</a> ·
   <a href="./SECURITY.md">Security</a> ·
   <a href="./llms.txt">llms.txt</a>
@@ -28,13 +28,13 @@ Unlike noisy antivirus apps filled with ads, subscriptions, or scareware popups,
 ## Screenshots
 
 <p align="center">
-  <img src="./branding/screenshots/overview.jpg" width="200" alt="LazyFlow overview screen" />
+  <img src="./branding/screenshots/overview.jpg" width="200" alt="LazyFlow v3.0 Home & live security overview" />
   &nbsp;&nbsp;
-  <img src="./branding/screenshots/home.jpg" width="200" alt="LazyFlow Home screen with live protection posture and threat log" />
+  <img src="./branding/screenshots/home.jpg" width="200" alt="LazyFlow v3.0 Scan, anti-spyware & link guard" />
   &nbsp;&nbsp;
-  <img src="./branding/screenshots/scan.jpg" width="200" alt="LazyFlow Security Scan with app audit, APK/file scan, and all-files deep storage scan" />
+  <img src="./branding/screenshots/scan.jpg" width="200" alt="LazyFlow v3.0 Zero-knowledge Password Vault grouped by app" />
   &nbsp;&nbsp;
-  <img src="./branding/screenshots/settings.jpg" width="200" alt="LazyFlow Settings with Material You themes, permissions checklist, DNS rotator, and ad/sponsor blocker" />
+  <img src="./branding/screenshots/settings.jpg" width="200" alt="LazyFlow v3.0 Settings with Shizuku, VirusTotal, Pro Theme Maker & Developer card" />
 </p>
 
 ---
