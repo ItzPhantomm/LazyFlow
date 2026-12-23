@@ -6,7 +6,7 @@
 
 - **Name:** LazyFlow
 - **Package ID:** `com.lazyflow.security`
-- **Latest Version:** `2.6.1` (`versionCode = 20`), Rust core `0.3.0`
+- **Latest Version:** `2.6.2` (`versionCode = 21`), Rust core `0.3.0`
 - **Platform:** Android 8.0+ (`minSdk = 26`, `targetSdk = 35`), ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`
 - **License:** Apache-2.0 (free forever, open source, no paywalls, no ads)
 - **Repository:** https://github.com/ItzPhantomm/LazyFlow

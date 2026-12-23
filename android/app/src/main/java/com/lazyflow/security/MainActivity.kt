@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -2183,6 +2184,81 @@ private fun SettingsScreen(
                         }
                     }
                     Text(vtStatusText, color = cs.onSurfaceVariant, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // Minimal Material 3 Expressive Share Card (opens Android share sheet with official GitHub link)
+        item {
+            val shareCtx = LocalContext.current
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(cs.secondaryContainer.copy(alpha = 0.52f))
+                    .border(
+                        1.dp,
+                        cs.secondary.copy(alpha = 0.22f),
+                        RoundedCornerShape(24.dp)
+                    )
+                    .clickable {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "Check out LazyFlow — free, open-source Android antivirus, anti-scam, DNS shield & password vault powered by Rust!\nhttps://github.com/ItzPhantomm/LazyFlow/releases/latest"
+                            )
+                        }
+                        runCatching {
+                            shareCtx.startActivity(Intent.createChooser(shareIntent, "Share LazyFlow"))
+                        }
+                    }
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surface.copy(alpha = 0.88f))
+                        .border(1.dp, cs.secondary.copy(alpha = 0.2f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Share,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Share LazyFlow",
+                        color = cs.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp
+                    )
+                    Text(
+                        "Send the official open-source link to friends",
+                        color = cs.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(cs.primary)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "Share",
+                        color = cs.onPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
