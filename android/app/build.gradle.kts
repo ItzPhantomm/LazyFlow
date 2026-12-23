@@ -12,8 +12,8 @@ android {
         applicationId = "com.lazyflow.security"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.5.0"
+        versionCode = 19
+        versionName = "2.6.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -71,4 +71,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

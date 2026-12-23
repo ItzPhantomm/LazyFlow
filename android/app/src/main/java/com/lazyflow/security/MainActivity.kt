@@ -185,7 +185,8 @@ class MainActivity : FragmentActivity() {
                     allFilesGranted = PermissionHelper.isAllFilesGranted(),
                     vpnActive = PermissionHelper.isVpnActive(),
                     accessibilityConnected = PermissionHelper.isAccessibilityEnabled(context),
-                    notifListenerConnected = PermissionHelper.isNotificationListenerEnabled(context)
+                    notifListenerConnected = PermissionHelper.isNotificationListenerEnabled(context),
+                    shizukuGranted = com.lazyflow.security.shizuku.ShizukuGuard.status(context).granted
                 )
             }
 
@@ -225,6 +226,18 @@ class MainActivity : FragmentActivity() {
                         },
                         onOpenNotificationListener = {
                             runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                            permTick++
+                        },
+                        onConnectShizuku = {
+                            val st = com.lazyflow.security.shizuku.ShizukuGuard.status(context)
+                            if (st.running) {
+                                com.lazyflow.security.shizuku.ShizukuGuard.requestPermission { permTick++ }
+                            } else if (st.installed) {
+                                runCatching {
+                                    context.packageManager.getLaunchIntentForPackage(com.lazyflow.security.shizuku.ShizukuGuard.SHIZUKU_PKG)
+                                        ?.let { context.startActivity(it) }
+                                }
+                            }
                             permTick++
                         },
                         onComplete = {
@@ -1377,6 +1390,10 @@ private fun ScamScreen(
                             unfocusedTextColor = cs.onSurface
                         )
                     )
+                    val scamCtx = LocalContext.current
+                    val scamScope = rememberCoroutineScope()
+                    val scamStore = remember { SecurityStore(scamCtx) }
+                    var vtUrlStatus by remember { mutableStateOf("") }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         SpringPillButton(
                             text = "Check URL",
@@ -1386,6 +1403,16 @@ private fun ScamScreen(
                                     val v = NativeEngine.checkUrl(t)
                                     result = v
                                     onLogEvent("Checked URL", "${v.level} · score ${v.score.toInt()}", v.level)
+                                    val vtKey = scamStore.getVirusTotalApiKey()
+                                    if (vtKey.isNotBlank()) {
+                                        vtUrlStatus = "Cross-checking with VirusTotal..."
+                                        scamScope.launch {
+                                            val vt = com.lazyflow.security.threat.VirusTotalClient.checkUrl(vtKey, t)
+                                            vtUrlStatus = vt.summary
+                                        }
+                                    } else {
+                                        vtUrlStatus = ""
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f)
@@ -1397,10 +1424,14 @@ private fun ScamScreen(
                                 if (t.isNotEmpty()) {
                                     val v = NativeEngine.checkText(t)
                                     result = v
+                                    vtUrlStatus = ""
                                     onLogEvent("Checked text", "${v.level} · score ${v.score.toInt()}", v.level)
                                 }
                             }
                         )
+                    }
+                    if (vtUrlStatus.isNotBlank()) {
+                        Text(vtUrlStatus, color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -2011,11 +2042,198 @@ private fun SettingsScreen(
                     color = cs.onSurfaceVariant,
                     fontSize = 12.sp
                 )
-                Text(
-                    "LazyFlow v${BuildConfig.VERSION_NAME} · Complexity Ecosystem · Apache-2.0 · Rules ${engineInfo.rulesVersion}",
-                    color = cs.onSurfaceVariant,
-                    fontSize = 11.sp
-                )
+            }
+        }
+
+        // Shizuku Enhanced Access (Optional) & VirusTotal Cross-Checker (Optional)
+        item {
+            val ctx = LocalContext.current
+            val scopeLocal = rememberCoroutineScope()
+            val storeLocal = remember { SecurityStore(ctx) }
+            var shizukuStatus by remember { mutableStateOf(com.lazyflow.security.shizuku.ShizukuGuard.status(ctx)) }
+            var shizukuReport by remember { mutableStateOf<com.lazyflow.security.shizuku.ShizukuAuditReport?>(null) }
+            var isRunningShizuku by remember { mutableStateOf(false) }
+
+            var vtKeyInput by remember { mutableStateOf(storeLocal.getVirusTotalApiKey()) }
+            var vtStatusText by remember { mutableStateOf(if (vtKeyInput.isNotBlank()) "API key saved locally (hash & URL lookups only)" else "Optional · paste your free VirusTotal v3 API key") }
+            var vtShowKey by remember { mutableStateOf(false) }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(LfBrand.RadiusCard))
+                    .background(cs.surface)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Cross-check & Shizuku (optional)", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+
+                // Shizuku section
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(LfBrand.RadiusInner))
+                        .background(cs.surfaceContainer)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Shizuku enhanced access", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when {
+                                    shizukuStatus.granted -> "Connected · read-only sideload & CPU miner audit active"
+                                    shizukuStatus.running -> "Shizuku running · tap Connect to authorize"
+                                    shizukuStatus.installed -> "Installed · open Shizuku and tap Start"
+                                    else -> "Not installed · optional for deeper non-root checks"
+                                },
+                                color = if (shizukuStatus.granted) LfBrand.Safe else cs.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+                        }
+                        TextButton(onClick = {
+                            shizukuStatus = com.lazyflow.security.shizuku.ShizukuGuard.status(ctx)
+                            when {
+                                shizukuStatus.running && !shizukuStatus.granted -> {
+                                    com.lazyflow.security.shizuku.ShizukuGuard.requestPermission {
+                                        shizukuStatus = com.lazyflow.security.shizuku.ShizukuGuard.status(ctx)
+                                    }
+                                }
+                                shizukuStatus.installed && !shizukuStatus.running -> {
+                                    runCatching {
+                                        ctx.packageManager.getLaunchIntentForPackage(com.lazyflow.security.shizuku.ShizukuGuard.SHIZUKU_PKG)
+                                            ?.let { ctx.startActivity(it) }
+                                    }
+                                }
+                                shizukuStatus.granted -> {
+                                    if (!isRunningShizuku) {
+                                        isRunningShizuku = true
+                                        scopeLocal.launch {
+                                            shizukuReport = com.lazyflow.security.shizuku.ShizukuGuard.runReadOnlyAudit(ctx)
+                                            isRunningShizuku = false
+                                        }
+                                    }
+                                }
+                            }
+                        }) {
+                            Text(
+                                when {
+                                    shizukuStatus.granted -> if (isRunningShizuku) "Checking..." else "Cross-check"
+                                    shizukuStatus.running -> "Connect"
+                                    shizukuStatus.installed -> "Open"
+                                    else -> "Refresh"
+                                },
+                                color = cs.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    shizukuReport?.let { rep ->
+                        Text(rep.summary, color = if (rep.ok) cs.onSurface else LfBrand.Caution, fontSize = 11.sp)
+                        rep.sideloadedApps.take(5).forEach { pkg ->
+                            Text("Sideloaded: $pkg", color = cs.onSurfaceVariant, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        rep.highCpuProcesses.take(4).forEach { p ->
+                            Text("CPU spike: $p", color = LfBrand.Caution, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+
+                // Optional VirusTotal API section
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("VirusTotal API key (optional)", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Cross-checks file SHA-256 hashes & URLs against 70+ AV engines. Zero file uploads; key stays only on your phone.",
+                        color = cs.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                    OutlinedTextField(
+                        value = vtKeyInput,
+                        onValueChange = { vtKeyInput = it },
+                        label = { Text("x-apikey") },
+                        singleLine = true,
+                        visualTransformation = if (vtShowKey) androidx.compose.ui.text.input.VisualTransformation.None
+                        else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        trailingIcon = {
+                            TextButton(onClick = { vtShowKey = !vtShowKey }) {
+                                Text(if (vtShowKey) "Hide" else "Show", fontSize = 11.sp)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(LfBrand.RadiusInner)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SpringPillButton(
+                            text = "Save key",
+                            onClick = {
+                                storeLocal.setVirusTotalApiKey(vtKeyInput)
+                                vtStatusText = if (vtKeyInput.isNotBlank()) "Saved locally · ready for cross-checks" else "Cleared VirusTotal key"
+                            }
+                        )
+                        if (vtKeyInput.isNotBlank()) {
+                            SpringTonalButton(
+                                text = "Clear",
+                                onClick = {
+                                    vtKeyInput = ""
+                                    storeLocal.setVirusTotalApiKey("")
+                                    vtStatusText = "Cleared VirusTotal key"
+                                }
+                            )
+                        }
+                    }
+                    Text(vtStatusText, color = cs.onSurfaceVariant, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // Minimal, aesthetic Material 3 Expressive Developer Watermark
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(cs.primaryContainer.copy(alpha = 0.42f))
+                    .border(1.dp, cs.primary.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LazyFlowLogo(size = 34.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Developer of FluentFlow",
+                            color = cs.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp
+                        )
+                        Text(
+                            "Complexity Ecosystem · Free & Open Source",
+                            color = cs.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Apache-2.0", "v${BuildConfig.VERSION_NAME}", "Rules ${engineInfo.rulesVersion}").forEach { chip ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.surface.copy(alpha = 0.8f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                chip,
+                                color = cs.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
             }
         }
     }

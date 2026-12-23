@@ -73,6 +73,9 @@ class SecurityStore(private val context: Context) {
     fun isAutoFeedUpdateEnabled(): Boolean = prefs.getBoolean("auto_feed_update", false)
     fun setAutoFeedUpdateEnabled(enabled: Boolean) = prefs.edit().putBoolean("auto_feed_update", enabled).apply()
 
+    fun getVirusTotalApiKey(): String = prefs.getString("vt_api_key", "") ?: ""
+    fun setVirusTotalApiKey(key: String) = prefs.edit().putString("vt_api_key", key.trim()).apply()
+
     fun getDnsBypassPackages(): Set<String> =
         prefs.getStringSet("dns_bypass_packages", emptySet())?.toSet() ?: emptySet()
     fun setDnsBypassPackages(pkgs: Set<String>) =

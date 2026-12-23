@@ -60,7 +60,8 @@ data class PermissionStates(
     val allFilesGranted: Boolean,
     val vpnActive: Boolean,
     val accessibilityConnected: Boolean,
-    val notifListenerConnected: Boolean
+    val notifListenerConnected: Boolean,
+    val shizukuGranted: Boolean = false
 )
 
 /**
@@ -77,6 +78,7 @@ fun OnboardingFlow(
     onToggleVpn: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenNotificationListener: () -> Unit,
+    onConnectShizuku: () -> Unit = {},
     onComplete: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -123,7 +125,8 @@ fun OnboardingFlow(
                     perms = perms,
                     onToggleVpn = onToggleVpn,
                     onOpenAccessibility = onOpenAccessibility,
-                    onOpenNotificationListener = onOpenNotificationListener
+                    onOpenNotificationListener = onOpenNotificationListener,
+                    onConnectShizuku = onConnectShizuku
                 )
                 3 -> OnboardingThemeSlide(
                     themeMode = themeMode,
@@ -178,22 +181,36 @@ private fun OnboardingHeroSlide() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        LazyFlowLogo(size = 82.dp)
-        Spacer(Modifier.height(26.dp))
+        LazyFlowLogo(size = 84.dp)
+        Spacer(Modifier.height(24.dp))
         Text(
-            "Security without bloat",
+            "Thanks for downloading LazyFlow",
             color = cs.onBackground,
-            fontSize = 28.sp,
+            fontSize = 27.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = (-0.6).sp,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(cs.primaryContainer.copy(alpha = 0.72f))
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            Text(
+                "From the developer of FluentFlow",
+                color = cs.onPrimaryContainer,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         Text(
-            "Powered by a fast offline Rust engine. Protects against malware, phishing, cryptomining, ads, and trackers — without ever harming legitimate apps.",
+            "Fast, privacy-first protection powered by an offline Rust engine, optional Shizuku cross-checking, and optional VirusTotal verification — free and open source forever.",
             color = cs.onSurfaceVariant,
-            fontSize = 15.sp,
-            lineHeight = 22.sp,
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
             textAlign = TextAlign.Center
         )
     }
@@ -245,12 +262,13 @@ private fun OnboardingRealtimeSlide(
     perms: PermissionStates,
     onToggleVpn: () -> Unit,
     onOpenAccessibility: () -> Unit,
-    onOpenNotificationListener: () -> Unit
+    onOpenNotificationListener: () -> Unit,
+    onConnectShizuku: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Real-time guards", color = cs.onBackground, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
         Text(
@@ -259,7 +277,7 @@ private fun OnboardingRealtimeSlide(
             fontSize = 14.sp,
             lineHeight = 20.sp
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         OnboardingPermCard(
             icon = Icons.Rounded.Dns,
             title = "Local DNS Shield (VPN)",
@@ -283,6 +301,14 @@ private fun OnboardingRealtimeSlide(
             granted = perms.notifListenerConnected,
             actionLabel = "Open",
             onClick = onOpenNotificationListener
+        )
+        OnboardingPermCard(
+            icon = Icons.Rounded.Shield,
+            title = "Shizuku (optional)",
+            subtitle = "Deeper read-only sideloaded-app & live CPU miner cross-checks without root.",
+            granted = perms.shizukuGranted,
+            actionLabel = "Connect",
+            onClick = onConnectShizuku
         )
     }
 }
