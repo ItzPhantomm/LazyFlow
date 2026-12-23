@@ -94,6 +94,36 @@ class SecurityStore(private val context: Context) {
     fun getCustomAccentColor(): Long = prefs.getLong("custom_accent_color", 0xFFC084FCL)
     fun setCustomAccentColor(argb: Long) = prefs.edit().putLong("custom_accent_color", argb).apply()
 
+    // Multi-stop custom gradient storage (comma-separated ARGB hex strings, e.g. "FF7C9CFF,FF5EEAD4,FFC084FC")
+    fun getCustomGradientStops(): List<Long> {
+        val raw = prefs.getString("custom_gradient_stops", null)
+        if (raw.isNullOrBlank()) return listOf(getCustomPrimaryColor(), getCustomSecondaryColor(), getCustomAccentColor())
+        val parsed = raw.split(",").mapNotNull { it.trim().toLongOrNull(16) }.filter { it != 0L }
+        return if (parsed.size >= 2) parsed else listOf(getCustomPrimaryColor(), getCustomSecondaryColor())
+    }
+    fun setCustomGradientStops(stops: List<Long>) {
+        val encoded = stops.take(5).joinToString(",") { it.toString(16).uppercase() }
+        prefs.edit().putString("custom_gradient_stops", encoded).apply()
+    }
+    fun getCustomGradientAngle(): Float = prefs.getFloat("custom_gradient_angle", 135f)
+    fun setCustomGradientAngle(deg: Float) = prefs.edit().putFloat("custom_gradient_angle", deg).apply()
+
+    // Privacy & Anti-Spyware Shield toggles (v3.0.0)
+    fun isMicCamGuardEnabled(): Boolean = prefs.getBoolean("privacy_mic_cam_guard", true)
+    fun setMicCamGuardEnabled(enabled: Boolean) = prefs.edit().putBoolean("privacy_mic_cam_guard", enabled).apply()
+
+    fun isScreenRecordGuardEnabled(): Boolean = prefs.getBoolean("privacy_screen_record_guard", true)
+    fun setScreenRecordGuardEnabled(enabled: Boolean) = prefs.edit().putBoolean("privacy_screen_record_guard", enabled).apply()
+
+    fun isClipboardGuardEnabled(): Boolean = prefs.getBoolean("privacy_clipboard_guard", true)
+    fun setClipboardGuardEnabled(enabled: Boolean) = prefs.edit().putBoolean("privacy_clipboard_guard", enabled).apply()
+
+    fun isPrivacyVerboseAlerts(): Boolean = prefs.getBoolean("privacy_verbose_alerts", false)
+    fun setPrivacyVerboseAlerts(enabled: Boolean) = prefs.edit().putBoolean("privacy_verbose_alerts", enabled).apply()
+
+    fun isTrackerScanEnabled(): Boolean = prefs.getBoolean("privacy_tracker_scan", true)
+    fun setTrackerScanEnabled(enabled: Boolean) = prefs.edit().putBoolean("privacy_tracker_scan", enabled).apply()
+
     fun getDnsBypassPackages(): Set<String> =
         prefs.getStringSet("dns_bypass_packages", emptySet())?.toSet() ?: emptySet()
     fun setDnsBypassPackages(pkgs: Set<String>) =

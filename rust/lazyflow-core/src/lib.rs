@@ -6,6 +6,7 @@ pub mod heuristics;
 pub mod miner;
 pub mod scam;
 pub mod signatures;
+pub mod trackers;
 pub mod types;
 pub mod vault;
 
@@ -279,6 +280,18 @@ mod android_jni {
         to_jstring(&mut env, json)
     }
 
+    #[no_mangle]
+    pub extern "system" fn Java_com_lazyflow_security_core_NativeEngine_nativeScanApkTrackers(
+        mut env: JNIEnv,
+        _cls: JClass,
+        apk_path: JString,
+    ) -> jstring {
+        let path_str: String = env.get_string(&apk_path).map(|s| s.into()).unwrap_or_default();
+        let hits = crate::trackers::scan_apk_path_for_trackers(&path_str);
+        let json = serde_json::to_string(&hits).unwrap_or_else(|_| "[]".into());
+        to_jstring(&mut env, json)
+    }
+
     // ---------- Password Vault JNI Exports ----------
     #[no_mangle]
     pub extern "system" fn Java_com_lazyflow_security_core_NativeVault_nativeSealVault(
@@ -463,6 +476,7 @@ mod tests {
             has_launcher_icon: true,
             permissions: vec!["android.permission.CAMERA".into(), "android.permission.INTERNET".into()],
             allowlisted: false,
+            app_category: None,
         };
         let v = app_audit::audit_android_app(&app);
         assert_eq!(v.level, VerdictLevel::Clean);
@@ -482,8 +496,10 @@ mod tests {
                 "android.permission.READ_SMS".into(),
                 "android.permission.READ_CALL_LOG".into(),
                 "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE".into(),
+                "android.permission.INTERNET".into(),
             ],
             allowlisted: false,
+            app_category: None,
         };
         let v = app_audit::audit_android_app(&app);
         assert_eq!(v.level, VerdictLevel::HighRisk);
@@ -617,5 +633,102 @@ mod tests {
             active_foreground_app: Some("com.example.game".into()),
         });
         assert_eq!(v.level, VerdictLevel::Clean);
+    }
+
+    #[test]
+    fn detects_stalkerware_spyware_and_permission_anomalies() {
+        let stalker = app_audit::audit_android_app(&AppAuditInput {
+            package_name: "com.hidden.mspy.agent".into(),
+            app_label: "System Update".into(),
+            installer_package: None,
+            is_system_app: false,
+            is_updated_system_app: false,
+            is_debuggable: false,
+            has_launcher_icon: false,
+            permissions: vec![
+                "android.permission.ACCESS_BACKGROUND_LOCATION".into(),
+                "android.permission.READ_SMS".into(),
+                "android.permission.INTERNET".into(),
+            ],
+            allowlisted: false,
+            app_category: None,
+        });
+        assert_eq!(stalker.level, VerdictLevel::HighRisk);
+        assert!(stalker.signals.iter().any(|s| s.category == types::ThreatCategory::Stalkerware));
+
+        let torch = app_audit::audit_android_app(&AppAuditInput {
+            package_name: "com.example.brighttorch".into(),
+            app_label: "Bright Flashlight".into(),
+            installer_package: Some("com.android.vending".into()),
+            is_system_app: false,
+            is_updated_system_app: false,
+            is_debuggable: false,
+            has_launcher_icon: true,
+            permissions: vec![
+                "android.permission.READ_SMS".into(),
+                "android.permission.RECORD_AUDIO".into(),
+                "android.permission.READ_CONTACTS".into(),
+            ],
+            allowlisted: false,
+            app_category: None,
+        });
+        assert!(torch.signals.iter().any(|s| s.category == types::ThreatCategory::PermissionAnomaly));
+    }
+
+    #[test]
+    fn keeps_legitimate_whatsapp_and_talkback_clean() {
+        let wa = app_audit::audit_android_app(&AppAuditInput {
+            package_name: "com.whatsapp".into(),
+            app_label: "WhatsApp".into(),
+            installer_package: Some("com.android.vending".into()),
+            is_system_app: false,
+            is_updated_system_app: false,
+            is_debuggable: false,
+            has_launcher_icon: true,
+            permissions: vec![
+                "android.permission.READ_CONTACTS".into(),
+                "android.permission.RECORD_AUDIO".into(),
+                "android.permission.CAMERA".into(),
+                "android.permission.INTERNET".into(),
+                "android.permission.ACCESS_FINE_LOCATION".into(),
+            ],
+            allowlisted: false,
+            app_category: Some("social".into()),
+        });
+        assert_eq!(wa.level, VerdictLevel::Clean);
+
+        let tb = app_audit::audit_android_app(&AppAuditInput {
+            package_name: "com.google.android.marvin.talkback".into(),
+            app_label: "Android Accessibility Suite".into(),
+            installer_package: Some("com.android.vending".into()),
+            is_system_app: true,
+            is_updated_system_app: true,
+            is_debuggable: false,
+            has_launcher_icon: false,
+            permissions: vec![
+                "android.permission.BIND_ACCESSIBILITY_SERVICE".into(),
+                "android.permission.SYSTEM_ALERT_WINDOW".into(),
+            ],
+            allowlisted: false,
+            app_category: None,
+        });
+        assert_eq!(tb.level, VerdictLevel::Clean);
+    }
+
+    #[test]
+    fn detects_tracker_sdks_inside_apk_dex() {
+        use std::io::Write;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::FileOptions::default();
+            z.start_file("classes.dex", opts).unwrap();
+            z.write_all(b"dex\n035\0Lcom/adjust/sdk/Adjust;Lcom/google/firebase/analytics/FirebaseAnalytics;").unwrap();
+            z.finish().unwrap();
+        }
+        let hits = trackers::scan_apk_bytes_for_trackers(&cursor.into_inner());
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().any(|h| h.name == "Adjust"));
+        assert!(hits.iter().any(|h| h.name == "Google Firebase Analytics"));
     }
 }

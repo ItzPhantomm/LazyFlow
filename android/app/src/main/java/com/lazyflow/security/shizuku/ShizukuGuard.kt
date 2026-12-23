@@ -329,4 +329,26 @@ object ShizukuGuard {
             val ok = code == 0 || out.contains("Success", ignoreCase = true)
             ShizukuActionResult(ok, if (ok) "Uninstalled $safe." else "Uninstall failed: ${out.ifBlank { "blocked by policy/admin" }}")
         }
+
+    /**
+     * Read-only Shizuku appops audit for sensitive sensor/clipboard access:
+     * READ_CLIPBOARD, RECORD_AUDIO, CAMERA, PROJECT_MEDIA.
+     */
+    suspend fun auditPrivacyAppOps(context: Context): List<String> = withContext(Dispatchers.IO) {
+        if (!status(context).granted) return@withContext emptyList()
+        val ops = listOf("READ_CLIPBOARD", "RECORD_AUDIO", "CAMERA", "PROJECT_MEDIA")
+        val hits = mutableListOf<String>()
+        for (op in ops) {
+            val (_, out) = execArgs(arrayOf("cmd", "appops", "query-op", op, "allow"))
+            val pkgs = out.lineSequence()
+                .map { it.trim() }
+                .filter { it.contains(".") && it != context.packageName && !it.startsWith("com.android.") && !it.startsWith("android") }
+                .take(4)
+                .toList()
+            if (pkgs.isNotEmpty()) {
+                hits.add("$op: ${pkgs.joinToString(", ")}")
+            }
+        }
+        hits
+    }
 }

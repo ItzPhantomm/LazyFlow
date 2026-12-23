@@ -23,6 +23,7 @@ object NativeEngine {
     private external fun nativeCheckNsfwHost(host: String): String
     private external fun nativeLoadFeedDir(dir: String): String
     private external fun nativeFeedStats(): String
+    private external fun nativeScanApkTrackers(apkPath: String): String
     private external fun nativeEvaluateMinerJson(jsonInput: String): String
 
     fun engineInfo(): EngineInfo {
@@ -64,7 +65,8 @@ object NativeEngine {
         isDebuggable: Boolean,
         hasLauncherIcon: Boolean,
         permissions: List<String>,
-        allowlisted: Boolean
+        allowlisted: Boolean,
+        appCategory: String? = null
     ): ScanVerdict {
         if (!loaded) return ScanVerdict(target = packageName, displayLabel = appLabel, summary = "Native engine unavailable.")
         val payload = JSONObject().apply {
@@ -77,8 +79,22 @@ object NativeEngine {
             put("has_launcher_icon", hasLauncherIcon)
             put("permissions", JSONArray(permissions))
             put("allowlisted", allowlisted)
+            if (appCategory != null) put("app_category", appCategory)
         }
         return parseVerdict(nativeAuditAppJson(payload.toString()), appLabel)
+    }
+
+    fun scanApkTrackers(apkPath: String): List<Pair<String, String>> {
+        if (!loaded || apkPath.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(nativeScanApkTrackers(apkPath))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(o.optString("name") to o.optString("category"))
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun checkUrl(url: String): ScanVerdict {

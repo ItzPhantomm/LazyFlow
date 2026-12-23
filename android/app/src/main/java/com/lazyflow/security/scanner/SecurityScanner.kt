@@ -56,6 +56,20 @@ class SecurityScanner(
             val hasLauncher = pm.getLaunchIntentForPackage(pkgName) != null
             val perms = pkgInfo.requestedPermissions?.toList() ?: emptyList()
 
+            val categoryLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                when (appInfo.category) {
+                    ApplicationInfo.CATEGORY_GAME -> "game"
+                    ApplicationInfo.CATEGORY_AUDIO -> "audio"
+                    ApplicationInfo.CATEGORY_VIDEO -> "video"
+                    ApplicationInfo.CATEGORY_IMAGE -> "image"
+                    ApplicationInfo.CATEGORY_SOCIAL -> "social"
+                    ApplicationInfo.CATEGORY_NEWS -> "news"
+                    ApplicationInfo.CATEGORY_MAPS -> "maps"
+                    ApplicationInfo.CATEGORY_PRODUCTIVITY -> "productivity"
+                    else -> null
+                }
+            } else null
+
             val verdict = NativeEngine.auditApp(
                 packageName = pkgName,
                 appLabel = label,
@@ -65,7 +79,8 @@ class SecurityScanner(
                 isDebuggable = isDebuggable,
                 hasLauncherIcon = hasLauncher,
                 permissions = perms,
-                allowlisted = store.isAllowlisted(pkgName)
+                allowlisted = store.isAllowlisted(pkgName),
+                appCategory = categoryLabel
             )
             results.add(verdict)
         }

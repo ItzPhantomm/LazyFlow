@@ -160,7 +160,19 @@ class MainActivity : FragmentActivity() {
             var customPrimary by remember { mutableStateOf(store.getCustomPrimaryColor()) }
             var customSecondary by remember { mutableStateOf(store.getCustomSecondaryColor()) }
             var customAccent by remember { mutableStateOf(store.getCustomAccentColor()) }
+            var gradientStops by remember { mutableStateOf(store.getCustomGradientStops()) }
+            var gradientAngle by remember { mutableFloatStateOf(store.getCustomGradientAngle()) }
             var permTick by remember { mutableIntStateOf(0) }
+
+            val privacyMonitor = remember {
+                com.lazyflow.security.realtime.PrivacyShieldMonitor(context, store) { _, _, _ ->
+                    permTick++
+                }
+            }
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                privacyMonitor.start()
+                onDispose { privacyMonitor.stop() }
+            }
 
             val notifLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
@@ -201,7 +213,9 @@ class MainActivity : FragmentActivity() {
                 themeMode = themeMode,
                 customPrimary = Color(customPrimary),
                 customSecondary = Color(customSecondary),
-                customAccent = Color(customAccent)
+                customAccent = Color(customAccent),
+                gradientStops = gradientStops.map { Color(it) },
+                gradientAngle = gradientAngle
             ) {
                 when {
                     showBootSplash -> BootSplash(onFinished = { showBootSplash = false })
@@ -271,6 +285,10 @@ class MainActivity : FragmentActivity() {
                             onChangeCustomPrimary = { customPrimary = it; store.setCustomPrimaryColor(it); themeMode = "custom"; store.setThemeMode("custom") },
                             onChangeCustomSecondary = { customSecondary = it; store.setCustomSecondaryColor(it); themeMode = "custom"; store.setThemeMode("custom") },
                             onChangeCustomAccent = { customAccent = it; store.setCustomAccentColor(it); themeMode = "custom"; store.setThemeMode("custom") },
+                            gradientStops = gradientStops,
+                            gradientAngle = gradientAngle,
+                            onChangeGradientStops = { gradientStops = it; store.setCustomGradientStops(it) },
+                            onChangeGradientAngle = { gradientAngle = it; store.setCustomGradientAngle(it) },
                             perms = perms,
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -330,6 +348,10 @@ private fun LazyFlowApp(
     onChangeCustomPrimary: (Long) -> Unit,
     onChangeCustomSecondary: (Long) -> Unit,
     onChangeCustomAccent: (Long) -> Unit,
+    gradientStops: List<Long>,
+    gradientAngle: Float,
+    onChangeGradientStops: (List<Long>) -> Unit,
+    onChangeGradientAngle: (Float) -> Unit,
     perms: PermissionStates,
     onRequestNotifications: () -> Unit,
     onOpenAllFilesAccess: () -> Unit
@@ -794,6 +816,10 @@ private fun LazyFlowApp(
                     onChangeCustomPrimary = onChangeCustomPrimary,
                     onChangeCustomSecondary = onChangeCustomSecondary,
                     onChangeCustomAccent = onChangeCustomAccent,
+                    gradientStops = gradientStops,
+                    gradientAngle = gradientAngle,
+                    onChangeGradientStops = onChangeGradientStops,
+                    onChangeGradientAngle = onChangeGradientAngle,
                     realtimeEnabled = realtimeEnabled,
                     onToggleRealtime = {
                         realtimeEnabled = it
@@ -1613,6 +1639,10 @@ private fun SettingsScreen(
     onChangeCustomPrimary: (Long) -> Unit,
     onChangeCustomSecondary: (Long) -> Unit,
     onChangeCustomAccent: (Long) -> Unit,
+    gradientStops: List<Long>,
+    gradientAngle: Float,
+    onChangeGradientStops: (List<Long>) -> Unit,
+    onChangeGradientAngle: (Float) -> Unit,
     realtimeEnabled: Boolean,
     onToggleRealtime: (Boolean) -> Unit,
     vpnActive: Boolean,
@@ -1926,27 +1956,47 @@ private fun SettingsScreen(
                         }
                     }
                     AnimatedVisibility(visible = themeMode == "custom") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ThemeSwatchRow(
-                                label = "Primary",
-                                selectedArgb = customPrimary,
-                                swatches = listOf(0xFF7C9CFFL, 0xFF34D399L, 0xFFF472B6L, 0xFFFB923CL, 0xFFA78BFAL, 0xFF38BDF8L),
-                                onPick = onChangeCustomPrimary
-                            )
-                            ThemeSwatchRow(
-                                label = "Secondary",
-                                selectedArgb = customSecondary,
-                                swatches = listOf(0xFF5EEAD4L, 0xFF60A5FAL, 0xFFFBBF24L, 0xFFFDA4AFL, 0xFF818CF8L, 0xFF4ADE80L),
-                                onPick = onChangeCustomSecondary
-                            )
-                            ThemeSwatchRow(
-                                label = "Accent",
-                                selectedArgb = customAccent,
-                                swatches = listOf(0xFFC084FCL, 0xFF22D3EEL, 0xFFF87171L, 0xFFFACC15L, 0xFF2DD4BFL, 0xFFE879F9L),
-                                onPick = onChangeCustomAccent
-                            )
-                        }
+                        com.lazyflow.security.ui.components.ThemeMakerPanel(
+                            primaryArgb = customPrimary,
+                            secondaryArgb = customSecondary,
+                            accentArgb = customAccent,
+                            gradientStops = gradientStops,
+                            gradientAngle = gradientAngle,
+                            onPrimaryChange = onChangeCustomPrimary,
+                            onSecondaryChange = onChangeCustomSecondary,
+                            onAccentChange = onChangeCustomAccent,
+                            onGradientStopsChange = onChangeGradientStops,
+                            onGradientAngleChange = onChangeGradientAngle
+                        )
                     }
+                    var micCamGuard by remember { mutableStateOf(topStore.isMicCamGuardEnabled()) }
+                    var screenRecGuard by remember { mutableStateOf(topStore.isScreenRecordGuardEnabled()) }
+                    var clipGuard by remember { mutableStateOf(topStore.isClipboardGuardEnabled()) }
+                    var trackerScan by remember { mutableStateOf(topStore.isTrackerScanEnabled()) }
+                    ToggleSettingRow(
+                        "Microphone & Camera guard",
+                        "Quiet alerts when mic/camera open while screen is off",
+                        micCamGuard,
+                        { micCamGuard = it; topStore.setMicCamGuardEnabled(it) }
+                    )
+                    ToggleSettingRow(
+                        "Screen recording guard",
+                        "Alerts when a virtual capture display is attached",
+                        screenRecGuard,
+                        { screenRecGuard = it; topStore.setScreenRecordGuardEnabled(it) }
+                    )
+                    ToggleSettingRow(
+                        "Clipboard phishing guard",
+                        "Checks copied URLs locally (never reads sensitive password clips)",
+                        clipGuard,
+                        { clipGuard = it; topStore.setClipboardGuardEnabled(it) }
+                    )
+                    ToggleSettingRow(
+                        "Tracker SDK inspection",
+                        "Offline DEX scan for 35+ analytics/ad SDKs (reported as Info)",
+                        trackerScan,
+                        { trackerScan = it; topStore.setTrackerScanEnabled(it) }
+                    )
                     ToggleSettingRow(
                         "Appreciation popup on startup",
                         "Shows a minimal thank-you card after startup with Star & Share",

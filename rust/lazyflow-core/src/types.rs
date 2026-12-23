@@ -25,6 +25,12 @@ pub enum ThreatCategory {
     MiningPool,
     ArchiveAnomaly,
     AdwarePup,
+    Spyware,
+    Stalkerware,
+    AccessibilityAbuse,
+    PermissionAnomaly,
+    TrackerSdk,
+    NotificationAbuse,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +88,8 @@ pub struct AppAuditInput {
     pub has_launcher_icon: bool,
     pub permissions: Vec<String>,
     pub allowlisted: bool,
+    #[serde(default)]
+    pub app_category: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -135,6 +143,12 @@ pub fn infer_threat_type(signals: &[DetectionSignal], level: VerdictLevel) -> St
             ThreatCategory::MiningPool => "Cryptomining Pool Domain".into(),
             ThreatCategory::ArchiveAnomaly => "Archive Anomaly".into(),
             ThreatCategory::AdwarePup => "Ad / Tracker / Sponsor".into(),
+            ThreatCategory::Spyware => "Spyware / Data Harvesting".into(),
+            ThreatCategory::Stalkerware => "Stalkerware / Monitoring App".into(),
+            ThreatCategory::AccessibilityAbuse => "Accessibility Service Abuse".into(),
+            ThreatCategory::PermissionAnomaly => "Permission Anomaly".into(),
+            ThreatCategory::TrackerSdk => "Tracking SDK (Privacy Info)".into(),
+            ThreatCategory::NotificationAbuse => "Notification Listener Abuse".into(),
         },
         None => "Informational".into(),
     }
