@@ -2533,6 +2533,26 @@ private fun SettingsScreen(
                                             }
                                         )
                                         TextButton(onClick = {
+                                            val vtKey = storeLocal.getVirusTotalApiKey()
+                                            if (vtKey.isBlank()) {
+                                                shizukuActionFeedback = "Add a VirusTotal API key below first to hash-check ${finding.packageName}."
+                                            } else {
+                                                selectedFinding = null
+                                                shizukuActionFeedback = "Checking ${finding.packageName} SHA-256 on VirusTotal..."
+                                                scopeLocal.launch {
+                                                    val hash = com.lazyflow.security.shizuku.ShizukuGuard.sha256OfPackage(ctx, finding.packageName)
+                                                    if (hash == null) {
+                                                        shizukuActionFeedback = "Could not read APK for ${finding.packageName}."
+                                                    } else {
+                                                        val vt = com.lazyflow.security.threat.VirusTotalClient.checkFileHash(vtKey, hash)
+                                                        shizukuActionFeedback = "${finding.packageName}: ${vt.summary}"
+                                                    }
+                                                }
+                                            }
+                                        }) {
+                                            Text("VT Hash Check", color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        TextButton(onClick = {
                                             selectedFinding = null
                                             scopeLocal.launch {
                                                 val res = com.lazyflow.security.shizuku.ShizukuGuard.uninstallApp(ctx, finding.packageName, allowlist)

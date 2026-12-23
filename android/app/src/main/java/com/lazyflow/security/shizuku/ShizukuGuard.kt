@@ -112,7 +112,7 @@ object ShizukuGuard {
         }
     }
 
-    private fun execShell(cmd: String): Pair<Int, String> {
+    private fun execArgs(args: Array<String>): Pair<Int, String> {
         return runCatching {
             val method = Shizuku::class.java.getDeclaredMethod(
                 "newProcess",
@@ -120,12 +120,35 @@ object ShizukuGuard {
                 Array<String>::class.java,
                 String::class.java
             ).apply { isAccessible = true }
-            val proc = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as? Process
+            val proc = method.invoke(null, args, null, null) as? Process
                 ?: return Pair(-1, "")
             val out = BufferedReader(InputStreamReader(proc.inputStream)).use { it.readText() }
             val code = proc.waitFor()
             Pair(code, out)
         }.getOrDefault(Pair(-1, ""))
+    }
+
+    /**
+     * Computes SHA-256 of an installed package's base APK locally (zero upload) for VirusTotal hash lookup.
+     */
+    suspend fun sha256OfPackage(context: Context, pkg: String): String? = withContext(Dispatchers.IO) {
+        val safe = sanitizePkg(pkg)
+        if (safe.isBlank()) return@withContext null
+        runCatching {
+            val sourceDir = context.packageManager.getApplicationInfo(safe, 0).sourceDir
+            val file = java.io.File(sourceDir)
+            if (!file.exists() || !file.canRead()) return@withContext null
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(32768)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }.getOrNull()
     }
 
     private fun sanitizePkg(pkg: String): String =
@@ -159,7 +182,7 @@ object ShizukuGuard {
         val findings = mutableListOf<ShizukuFinding>()
 
         // 1. Sideloaded / unknown-installer third-party packages
-        val pmOut = execShell("pm list packages -3 -i").second
+        val pmOut = execArgs(arrayOf("pm", "list", "packages", "-3", "-i")).second
         val sideloaded = pmOut.lineSequence()
             .filter { it.contains("installer=null") || it.contains("installer=com.google.android.packageinstaller") }
             .map { it.removePrefix("package:").substringBefore(" ").trim() }
@@ -171,7 +194,7 @@ object ShizukuGuard {
         }
 
         // 2. Active Device Admins (uninstall blockers / ransomware persistence)
-        val adminOut = execShell("dumpsys device_policy").second
+        val adminOut = execArgs(arrayOf("dumpsys", "device_policy")).second
         val admins = Regex("ComponentInfo\\{([a-zA-Z0-9._]+)/")
             .findAll(adminOut)
             .map { it.groupValues[1] }
@@ -184,7 +207,7 @@ object ShizukuGuard {
         }
 
         // 3. Enabled Accessibility Services
-        val accOut = execShell("settings get secure enabled_accessibility_services").second.trim()
+        val accOut = execArgs(arrayOf("settings", "get", "secure", "enabled_accessibility_services")).second.trim()
         val accPkgs = if (accOut.isNotBlank() && accOut != "null") {
             accOut.split(":")
                 .map { it.substringBefore("/").trim() }
@@ -197,7 +220,7 @@ object ShizukuGuard {
         }
 
         // 4. Enabled Notification Listeners
-        val nlOut = execShell("settings get secure enabled_notification_listeners").second.trim()
+        val nlOut = execArgs(arrayOf("settings", "get", "secure", "enabled_notification_listeners")).second.trim()
         val nlPkgs = if (nlOut.isNotBlank() && nlOut != "null") {
             nlOut.split(":")
                 .map { it.substringBefore("/").trim() }
@@ -210,7 +233,8 @@ object ShizukuGuard {
         }
 
         // 5. Live CPU process snapshot (catches background miners bypassing Android 8+ /proc limits)
-        val psOut = execShell("ps -A -o PID,PCPU,NAME 2>/dev/null || ps -A").second
+        val psOut = execArgs(arrayOf("ps", "-A", "-o", "PID,PCPU,NAME")).second
+            .ifBlank { execArgs(arrayOf("ps", "-A")).second }
         val highCpu = psOut.lineSequence()
             .drop(1)
             .map { it.trim() }
@@ -230,7 +254,8 @@ object ShizukuGuard {
         }
 
         // 6. Stratum mining port check (best-effort)
-        val tcpOut = execShell("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null").second
+        val tcpOut = execArgs(arrayOf("cat", "/proc/net/tcp")).second + "\n" +
+            execArgs(arrayOf("cat", "/proc/net/tcp6")).second
         val portHits = tcpOut.lineSequence()
             .drop(1)
             .mapNotNull { line ->
@@ -270,7 +295,7 @@ object ShizukuGuard {
             if (isProtectedPackage(context, safe, allowlist)) {
                 return@withContext ShizukuActionResult(false, "Blocked: $safe is a protected or allowlisted app.")
             }
-            val (code, _) = execShell("am force-stop $safe")
+            val (code, _) = execArgs(arrayOf("am", "force-stop", safe))
             ShizukuActionResult(code == 0, if (code == 0) "Force-stopped $safe." else "Could not force-stop $safe.")
         }
 
@@ -280,7 +305,7 @@ object ShizukuGuard {
             if (isProtectedPackage(context, safe, allowlist)) {
                 return@withContext ShizukuActionResult(false, "Blocked: $safe is a protected or allowlisted app.")
             }
-            val (code, _) = execShell("appops set $safe SYSTEM_ALERT_WINDOW ignore")
+            val (code, _) = execArgs(arrayOf("appops", "set", safe, "SYSTEM_ALERT_WINDOW", "ignore"))
             ShizukuActionResult(code == 0, if (code == 0) "Revoked Draw-Over-Apps for $safe." else "Could not revoke overlay for $safe.")
         }
 
@@ -290,7 +315,7 @@ object ShizukuGuard {
             if (isProtectedPackage(context, safe, allowlist)) {
                 return@withContext ShizukuActionResult(false, "Blocked: $safe is a protected or allowlisted app.")
             }
-            val (code, _) = execShell("pm disable-user --user 0 $safe")
+            val (code, _) = execArgs(arrayOf("pm", "disable-user", "--user", "0", safe))
             ShizukuActionResult(code == 0, if (code == 0) "Froze $safe (reversible in App Info)." else "Could not freeze $safe.")
         }
 
@@ -300,7 +325,7 @@ object ShizukuGuard {
             if (isProtectedPackage(context, safe, allowlist)) {
                 return@withContext ShizukuActionResult(false, "Blocked: $safe is a protected or allowlisted app.")
             }
-            val (code, out) = execShell("pm uninstall --user 0 $safe")
+            val (code, out) = execArgs(arrayOf("pm", "uninstall", "--user", "0", safe))
             val ok = code == 0 || out.contains("Success", ignoreCase = true)
             ShizukuActionResult(ok, if (ok) "Uninstalled $safe." else "Uninstall failed: ${out.ifBlank { "blocked by policy/admin" }}")
         }

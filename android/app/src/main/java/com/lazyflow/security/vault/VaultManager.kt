@@ -188,7 +188,9 @@ class VaultManager(private val context: Context) {
     }
 
     fun queuePendingAutofillEntry(entry: VaultEntry) {
-        val raw = prefs.getString("pending_autofill", "[]") ?: "[]"
+        val raw = com.lazyflow.security.core.KeystoreBox.decrypt(
+            prefs.getString("pending_autofill", "") ?: ""
+        ).ifBlank { "[]" }
         runCatching {
             val arr = org.json.JSONArray(raw)
             arr.put(org.json.JSONObject().apply {
@@ -198,15 +200,20 @@ class VaultManager(private val context: Context) {
                 put("package_name", entry.packageName)
                 put("username", entry.username)
                 put("password", entry.password)
-                put("entry_type", "password")
+                put("entry_type", entry.entryType)
             })
-            prefs.edit().putString("pending_autofill", arr.toString()).apply()
+            prefs.edit().putString(
+                "pending_autofill",
+                com.lazyflow.security.core.KeystoreBox.encrypt(arr.toString())
+            ).apply()
         }
     }
 
     private fun drainPendingAutofillEntries(): List<VaultEntry> {
-        val raw = prefs.getString("pending_autofill", null) ?: return emptyList()
+        val stored = prefs.getString("pending_autofill", null) ?: return emptyList()
         prefs.edit().remove("pending_autofill").apply()
+        val raw = com.lazyflow.security.core.KeystoreBox.decrypt(stored)
+        if (raw.isBlank()) return emptyList()
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -220,7 +227,7 @@ class VaultManager(private val context: Context) {
                             packageName = o.optString("package_name"),
                             username = o.optString("username"),
                             password = o.optString("password"),
-                            entryType = "password"
+                            entryType = o.optString("entry_type", "password")
                         )
                     )
                 }

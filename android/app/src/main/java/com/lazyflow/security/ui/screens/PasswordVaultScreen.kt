@@ -136,6 +136,7 @@ fun PasswordVaultScreen(
     var editingEntry by remember { mutableStateOf<VaultEntry?>(null) }
     var showGenerator by remember { mutableStateOf(false) }
     var showEraseDialog by remember { mutableStateOf(false) }
+    var confirmDeleteEntry by remember { mutableStateOf<VaultEntry?>(null) }
     var addPasskeyMode by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf("") }
     var hibpBreaches by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -852,14 +853,7 @@ fun PasswordVaultScreen(
                 showAddDialog = true
             },
             onDelete = { entry ->
-                scope.launch {
-                    val next = entries.filterNot { it.id == entry.id }
-                    vault.saveEntries(next).onSuccess {
-                        entries = next
-                        statusBanner = "Removed ${entry.username.ifBlank { entry.title }}"
-                        if (activeGroup.entries.size <= 1) selectedGroupKey = null
-                    }
-                }
+                confirmDeleteEntry = entry
             }
         )
     }
@@ -978,6 +972,35 @@ fun PasswordVaultScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingRestoreBytes = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    confirmDeleteEntry?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteEntry = null },
+            title = { Text("Delete saved account?") },
+            text = {
+                Text(
+                    "Remove ${target.username.ifBlank { target.title }} (${target.title}) from your LazyFlow vault? This cannot be undone.",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteEntry = null
+                    scope.launch {
+                        val next = entries.filterNot { it.id == target.id }
+                        vault.saveEntries(next).onSuccess {
+                            entries = next
+                            statusBanner = "Removed ${target.username.ifBlank { target.title }}"
+                            if (activeGroup?.entries?.size ?: 0 <= 1) selectedGroupKey = null
+                        }
+                    }
+                }) { Text("Delete", color = LfBrand.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteEntry = null }) { Text("Cancel") }
             }
         )
     }

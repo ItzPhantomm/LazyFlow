@@ -75,6 +75,7 @@ class SavePasswordActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val initTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val initUrl = intent.getStringExtra(EXTRA_URL).orEmpty()
         val initPkg = intent.getStringExtra(EXTRA_PKG).orEmpty()

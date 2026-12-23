@@ -86,6 +86,7 @@ class SuggestPasswordActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val passIds = extractAutofillIds()
         val domain = intent.getStringExtra(EXTRA_DOMAIN).orEmpty()
         val store = SecurityStore(applicationContext)

@@ -73,8 +73,10 @@ class SecurityStore(private val context: Context) {
     fun isAutoFeedUpdateEnabled(): Boolean = prefs.getBoolean("auto_feed_update", false)
     fun setAutoFeedUpdateEnabled(enabled: Boolean) = prefs.edit().putBoolean("auto_feed_update", enabled).apply()
 
-    fun getVirusTotalApiKey(): String = prefs.getString("vt_api_key", "") ?: ""
-    fun setVirusTotalApiKey(key: String) = prefs.edit().putString("vt_api_key", key.trim()).apply()
+    fun getVirusTotalApiKey(): String =
+        com.lazyflow.security.core.KeystoreBox.decrypt(prefs.getString("vt_api_key", "") ?: "")
+    fun setVirusTotalApiKey(key: String) =
+        prefs.edit().putString("vt_api_key", com.lazyflow.security.core.KeystoreBox.encrypt(key.trim())).apply()
 
     fun isAppreciationPopupEnabled(): Boolean = prefs.getBoolean("appreciation_popup_enabled", true)
     fun setAppreciationPopupEnabled(enabled: Boolean) = prefs.edit().putBoolean("appreciation_popup_enabled", enabled).apply()
