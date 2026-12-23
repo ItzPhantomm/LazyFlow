@@ -95,17 +95,17 @@ class PrivacyShieldMonitor(
     }
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        if (!store.isClipboardGuardEnabled()) return
+        if (!store.isClipboardGuardEnabled()) return@OnPrimaryClipChangedListener
         val now = System.currentTimeMillis()
-        if (now - lastClipAlertMs < 4_000L) return
-        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return
+        if (now - lastClipAlertMs < 4_000L) return@OnPrimaryClipChangedListener
+        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return@OnPrimaryClipChangedListener
         // Skip sensitive password clips flagged by Android 13+ (e.g. from LazyFlow Vault).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val isSensitive = clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
-            if (isSensitive) return
+            if (isSensitive) return@OnPrimaryClipChangedListener
         }
         val text = clip.getItemAt(0)?.text?.toString()?.trim().orEmpty()
-        if (text.length < 8) return
+        if (text.length < 8) return@OnPrimaryClipChangedListener
         if (text.startsWith("http://", true) || text.startsWith("https://", true)) {
             val verdict = NativeEngine.checkUrl(text)
             if (verdict.isRisky) {
