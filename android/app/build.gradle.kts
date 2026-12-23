@@ -12,8 +12,8 @@ android {
         applicationId = "com.lazyflow.security"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.7.0"
+        versionCode = 23
+        versionName = "2.7.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

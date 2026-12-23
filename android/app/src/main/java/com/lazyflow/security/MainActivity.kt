@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColor
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -69,6 +70,7 @@ import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -1666,140 +1668,202 @@ private fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = LfBrand.ScreenPad, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // TOP: Distinct Indigo/Violet Developer of FluentFlow Card (clickable -> GitHub profile)
+        // Material 3 Expressive: About the developer / Star the repo card (1:1 FluentFlow match)
         item {
+            val shift = androidx.compose.animation.core.rememberInfiniteTransition(label = "starCardShift")
+            val cobaltA by shift.animateColor(
+                initialValue = Color(0xFF1B6EF3),
+                targetValue = Color(0xFF1D4ED8),
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    animation = androidx.compose.animation.core.tween(3600, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                ),
+                label = "cobaltA"
+            )
+            val cobaltB by shift.animateColor(
+                initialValue = Color(0xFF1E40AF),
+                targetValue = Color(0xFF2563EB),
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    animation = androidx.compose.animation.core.tween(3600, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                ),
+                label = "cobaltB"
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            colors = listOf(Color(0xFF2B1F4D), Color(0xFF1A203C))
-                        )
-                    )
-                    .border(1.dp, Color(0xFF8B7CFF).copy(alpha = 0.42f), RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(cobaltA, cobaltB)))
                     .clickable {
-                        runCatching {
-                            topCtx.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ItzPhantomm"))
-                            )
-                        }
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ItzPhantomm/LazyFlow"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { topCtx.startActivity(intent) }
                     }
-                    .padding(horizontal = 18.dp, vertical = 16.dp)
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, Color(0xFFC4B5FD).copy(alpha = 0.35f), RoundedCornerShape(15.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            LazyFlowLogo(size = 28.dp)
-                        }
-                        Spacer(Modifier.width(13.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "COMPLEXITY ECOSYSTEM",
-                                color = Color(0xFFC4B5FD),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.1.sp
-                            )
-                            Text(
-                                "Developer of FluentFlow",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.2).sp
-                            )
-                            Text(
-                                "@ItzPhantomm · Free & open source forever",
-                                color = Color(0xFFD6D3EE),
-                                fontSize = 11.sp
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFC4B5FD).copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "About the developer · Complexity",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open GitHub",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = "LazyFlow by ItzPhantomm",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Free, open source, and built for fast, private Android security.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.88f)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = Color.White.copy(alpha = 0.18f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = "Open GitHub profile",
-                                tint = Color(0xFFE9D5FF),
-                                modifier = Modifier.size(17.dp)
+                                Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = Color(0xFFFDE047),
+                                modifier = Modifier.size(16.dp)
                             )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Apache-2.0", "v${BuildConfig.VERSION_NAME}", "Rules ${engineInfo.rulesVersion}").forEach { chip ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .border(0.75.dp, Color(0xFFC4B5FD).copy(alpha = 0.25f), CircleShape)
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    chip,
-                                    color = Color(0xFFEDE9FE),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
+                            Text(
+                                text = "Star the repo",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
                         }
                     }
                 }
             }
         }
 
-        // TOP: Minimal Material 3 Expressive Share Card
+        // Material 3 Expressive: Share LazyFlow + Other apps (FluentFlow) (1:1 FluentFlow teal style)
         item {
+            val shareShift = androidx.compose.animation.core.rememberInfiniteTransition(label = "shareBtnShift")
+            val tealA by shareShift.animateColor(
+                initialValue = Color(0xFF0F766E),
+                targetValue = Color(0xFF0E7490),
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    animation = androidx.compose.animation.core.tween(3900, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                ),
+                label = "tealA"
+            )
+            val tealB by shareShift.animateColor(
+                initialValue = Color(0xFF115E59),
+                targetValue = Color(0xFF0369A1),
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    animation = androidx.compose.animation.core.tween(3900, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                ),
+                label = "tealB"
+            )
+            val shareShape = RoundedCornerShape(
+                topStart = 24.dp,
+                topEnd = 10.dp,
+                bottomStart = 10.dp,
+                bottomEnd = 24.dp
+            )
+            val otherShape = RoundedCornerShape(
+                topStart = 10.dp,
+                topEnd = 24.dp,
+                bottomStart = 24.dp,
+                bottomEnd = 10.dp
+            )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(cs.secondaryContainer.copy(alpha = 0.52f))
-                    .border(1.dp, cs.secondary.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
-                    .clickable {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "Check out LazyFlow — free, open-source Android antivirus, anti-scam, DNS shield & password vault powered by Rust!\nhttps://github.com/ItzPhantomm/LazyFlow/releases/latest"
-                            )
-                        }
-                        runCatching { topCtx.startActivity(Intent.createChooser(shareIntent, "Share LazyFlow")) }
-                    }
-                    .padding(horizontal = 18.dp, vertical = 15.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(cs.surface.copy(alpha = 0.88f))
-                        .border(1.dp, cs.secondary.copy(alpha = 0.2f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
+                        .weight(1f)
+                        .clip(shareShape)
+                        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(tealA, tealB)))
+                        .clickable {
+                            val shareText = "Check out LazyFlow — free, open-source Android antivirus, anti-scam, DNS shield & password vault powered by Rust!\nhttps://github.com/ItzPhantomm/LazyFlow/releases/latest"
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { topCtx.startActivity(Intent.createChooser(send, "Share LazyFlow")) }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            text = "Share LazyFlow!",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
                 }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Share LazyFlow", color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
-                    Text("Send the official open-source link to friends", color = cs.onSurfaceVariant, fontSize = 12.sp)
-                }
-                Spacer(Modifier.width(10.dp))
                 Box(
-                    modifier = Modifier.clip(CircleShape).background(cs.primary).padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier
+                        .clip(otherShape)
+                        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(tealB, tealA)))
+                        .clickable {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://rookieenough.github.io/Orion-Data/app/?id=fluentflow")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { topCtx.startActivity(intent) }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
                 ) {
-                    Text("Share", color = cs.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "FluentFlow",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Check out FluentFlow on Orion Store",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
         }
