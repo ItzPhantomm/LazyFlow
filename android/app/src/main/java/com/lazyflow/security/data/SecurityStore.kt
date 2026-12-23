@@ -79,6 +79,9 @@ class SecurityStore(private val context: Context) {
     fun isAppreciationPopupEnabled(): Boolean = prefs.getBoolean("appreciation_popup_enabled", true)
     fun setAppreciationPopupEnabled(enabled: Boolean) = prefs.edit().putBoolean("appreciation_popup_enabled", enabled).apply()
 
+    fun isAutoShizukuDeepScanEnabled(): Boolean = prefs.getBoolean("auto_shizuku_deep_scan", true)
+    fun setAutoShizukuDeepScanEnabled(enabled: Boolean) = prefs.edit().putBoolean("auto_shizuku_deep_scan", enabled).apply()
+
     // Custom Theme Maker colors (ARGB hex stored as Long)
     fun getCustomPrimaryColor(): Long = prefs.getLong("custom_primary_color", 0xFF7C9CFFL)
     fun setCustomPrimaryColor(argb: Long) = prefs.edit().putLong("custom_primary_color", argb).apply()

@@ -462,6 +462,15 @@ private fun LazyFlowApp(
                 "${results.size} apps · RAM ${homeReport?.ramAvailMb ?: 0} MB free · ${"%.1f".format(homeReport?.batteryTempC ?: 0f)}°C",
                 if (risky == 0) "clean" else "caution"
             )
+            if (store.isAutoShizukuDeepScanEnabled() && com.lazyflow.security.shizuku.ShizukuGuard.status(context).granted) {
+                scanLabel = "Running Shizuku deep audit..."
+                val shz = com.lazyflow.security.shizuku.ShizukuGuard.runReadOnlyAudit(context, allowlist)
+                store.logEvent(
+                    if (shz.minerPortHits.isNotEmpty()) "Shizuku miner-port alert" else "Shizuku deep audit done",
+                    shz.summary,
+                    if (shz.minerPortHits.isNotEmpty() || shz.highCpuProcesses.isNotEmpty()) "caution" else "clean"
+                )
+            }
             scanProgress = 1f
             isScanning = false
             refreshTick++
@@ -491,6 +500,15 @@ private fun LazyFlowApp(
                 "${results.size} apps audited in ${duration} ms",
                 if (risky == 0) "clean" else "caution"
             )
+            if (store.isAutoShizukuDeepScanEnabled() && com.lazyflow.security.shizuku.ShizukuGuard.status(context).granted) {
+                scanLabel = "Running Shizuku deep audit..."
+                val shz = com.lazyflow.security.shizuku.ShizukuGuard.runReadOnlyAudit(context, allowlist)
+                store.logEvent(
+                    if (shz.minerPortHits.isNotEmpty()) "Shizuku miner-port alert" else "Shizuku deep audit done",
+                    shz.summary,
+                    if (shz.minerPortHits.isNotEmpty() || shz.highCpuProcesses.isNotEmpty()) "caution" else "clean"
+                )
+            }
             isScanning = false
             refreshTick++
         }
@@ -2426,14 +2444,109 @@ private fun SettingsScreen(
                             )
                         }
                     }
+                    var autoShizukuDeep by remember { mutableStateOf(storeLocal.isAutoShizukuDeepScanEnabled()) }
+                    var selectedFinding by remember { mutableStateOf<com.lazyflow.security.shizuku.ShizukuFinding?>(null) }
+                    var shizukuActionFeedback by remember { mutableStateOf("") }
+
+                    ToggleSettingRow(
+                        "Auto Shizuku deep scan",
+                        "Automatically combines normal scans with Shizuku persistence, hijack & CPU miner checks",
+                        autoShizukuDeep,
+                        {
+                            autoShizukuDeep = it
+                            storeLocal.setAutoShizukuDeepScanEnabled(it)
+                        }
+                    )
+
+                    if (shizukuActionFeedback.isNotBlank()) {
+                        Text(shizukuActionFeedback, color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+
                     shizukuReport?.let { rep ->
-                        Text(rep.summary, color = if (rep.ok) cs.onSurface else LfBrand.Caution, fontSize = 11.sp)
-                        rep.sideloadedApps.take(5).forEach { pkg ->
-                            Text("Sideloaded: $pkg", color = cs.onSurfaceVariant, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Text(rep.summary, color = if (rep.ok) cs.onSurface else LfBrand.Caution, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        if (rep.minerPortHits.isNotEmpty()) {
+                            Text("Mining-port hex hit(s): ${rep.minerPortHits.joinToString()}", color = LfBrand.Danger, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         }
-                        rep.highCpuProcesses.take(4).forEach { p ->
-                            Text("CPU spike: $p", color = LfBrand.Caution, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        rep.findings.take(12).forEach { f ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(cs.surface)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(f.packageName, color = cs.onSurface, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                                    Text(f.detail, color = cs.onSurfaceVariant, fontSize = 10.sp, maxLines = 1)
+                                }
+                                if (!f.isProtected) {
+                                    TextButton(onClick = { selectedFinding = f }) {
+                                        Text("Manage", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                } else {
+                                    Text("Protected", color = cs.onSurfaceVariant, fontSize = 10.sp)
+                                }
+                            }
                         }
+                    }
+
+                    selectedFinding?.let { finding ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { selectedFinding = null },
+                            title = { Text("Manage ${finding.packageName}") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(finding.detail, color = cs.onSurfaceVariant, fontSize = 12.sp)
+                                    Text("Choose a Shizuku action (never runs automatically):", color = cs.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SpringTonalButton(
+                                            text = "Force stop",
+                                            onClick = {
+                                                selectedFinding = null
+                                                scopeLocal.launch {
+                                                    val res = com.lazyflow.security.shizuku.ShizukuGuard.forceStop(ctx, finding.packageName, allowlist)
+                                                    shizukuActionFeedback = res.message
+                                                }
+                                            }
+                                        )
+                                        SpringTonalButton(
+                                            text = "Revoke overlay",
+                                            onClick = {
+                                                selectedFinding = null
+                                                scopeLocal.launch {
+                                                    val res = com.lazyflow.security.shizuku.ShizukuGuard.revokeOverlay(ctx, finding.packageName, allowlist)
+                                                    shizukuActionFeedback = res.message
+                                                }
+                                            }
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SpringTonalButton(
+                                            text = "Freeze",
+                                            onClick = {
+                                                selectedFinding = null
+                                                scopeLocal.launch {
+                                                    val res = com.lazyflow.security.shizuku.ShizukuGuard.freezeApp(ctx, finding.packageName, allowlist)
+                                                    shizukuActionFeedback = res.message
+                                                }
+                                            }
+                                        )
+                                        TextButton(onClick = {
+                                            selectedFinding = null
+                                            scopeLocal.launch {
+                                                val res = com.lazyflow.security.shizuku.ShizukuGuard.uninstallApp(ctx, finding.packageName, allowlist)
+                                                shizukuActionFeedback = res.message
+                                                shizukuReport = com.lazyflow.security.shizuku.ShizukuGuard.runReadOnlyAudit(ctx, allowlist)
+                                            }
+                                        }) {
+                                            Text("Uninstall", color = LfBrand.Danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = { TextButton(onClick = { selectedFinding = null }) { Text("Close") } }
+                        )
                     }
                 }
 
