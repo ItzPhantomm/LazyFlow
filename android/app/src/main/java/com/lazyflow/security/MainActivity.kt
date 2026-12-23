@@ -2187,50 +2187,105 @@ private fun SettingsScreen(
             }
         }
 
-        // Minimal, aesthetic Material 3 Expressive Developer Watermark
+        // Expressive Material 3 Developer Watermark (clickable -> opens GitHub profile)
         item {
-            Column(
+            val devCtx = LocalContext.current
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(cs.primaryContainer.copy(alpha = 0.42f))
-                    .border(1.dp, cs.primary.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LazyFlowLogo(size = 34.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Developer of FluentFlow",
-                            color = cs.onSurface,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.2).sp
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            colors = listOf(
+                                cs.primaryContainer.copy(alpha = 0.78f),
+                                cs.tertiaryContainer.copy(alpha = 0.58f),
+                                cs.surfaceContainerHigh
+                            )
                         )
-                        Text(
-                            "Complexity Ecosystem · Free & Open Source",
-                            color = cs.onSurfaceVariant,
-                            fontSize = 12.sp
-                        )
+                    )
+                    .border(
+                        1.dp,
+                        cs.primary.copy(alpha = 0.28f),
+                        RoundedCornerShape(28.dp)
+                    )
+                    .clickable {
+                        runCatching {
+                            devCtx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ItzPhantomm"))
+                            )
+                        }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Apache-2.0", "v${BuildConfig.VERSION_NAME}", "Rules ${engineInfo.rulesVersion}").forEach { chip ->
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.surface.copy(alpha = 0.8f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cs.surface.copy(alpha = 0.9f))
+                                .border(1.dp, cs.primary.copy(alpha = 0.22f), RoundedCornerShape(16.dp)),
+                            contentAlignment = Alignment.Center
                         ) {
+                            LazyFlowLogo(size = 30.dp)
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                chip,
-                                color = cs.onSurfaceVariant,
+                                "COMPLEXITY ECOSYSTEM",
+                                color = cs.primary,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = FontFamily.Monospace
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.1.sp
                             )
+                            Text(
+                                "Developer of FluentFlow",
+                                color = cs.onSurface,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.3).sp
+                            )
+                            Text(
+                                "@ItzPhantomm · Free & open source forever",
+                                color = cs.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(cs.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open GitHub profile",
+                                tint = cs.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf("Apache-2.0", "v${BuildConfig.VERSION_NAME}", "Rules ${engineInfo.rulesVersion}").forEach { chip ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.surface.copy(alpha = 0.85f))
+                                    .border(0.75.dp, cs.outlineVariant.copy(alpha = 0.5f), CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    chip,
+                                    color = cs.onSurface,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                     }
                 }
