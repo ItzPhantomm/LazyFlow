@@ -76,6 +76,19 @@ class SecurityStore(private val context: Context) {
     fun getVirusTotalApiKey(): String = prefs.getString("vt_api_key", "") ?: ""
     fun setVirusTotalApiKey(key: String) = prefs.edit().putString("vt_api_key", key.trim()).apply()
 
+    fun isAppreciationPopupEnabled(): Boolean = prefs.getBoolean("appreciation_popup_enabled", true)
+    fun setAppreciationPopupEnabled(enabled: Boolean) = prefs.edit().putBoolean("appreciation_popup_enabled", enabled).apply()
+
+    // Custom Theme Maker colors (ARGB hex stored as Long)
+    fun getCustomPrimaryColor(): Long = prefs.getLong("custom_primary_color", 0xFF7C9CFFL)
+    fun setCustomPrimaryColor(argb: Long) = prefs.edit().putLong("custom_primary_color", argb).apply()
+
+    fun getCustomSecondaryColor(): Long = prefs.getLong("custom_secondary_color", 0xFF5EEAD4L)
+    fun setCustomSecondaryColor(argb: Long) = prefs.edit().putLong("custom_secondary_color", argb).apply()
+
+    fun getCustomAccentColor(): Long = prefs.getLong("custom_accent_color", 0xFFC084FCL)
+    fun setCustomAccentColor(argb: Long) = prefs.edit().putLong("custom_accent_color", argb).apply()
+
     fun getDnsBypassPackages(): Set<String> =
         prefs.getStringSet("dns_bypass_packages", emptySet())?.toSet() ?: emptySet()
     fun setDnsBypassPackages(pkgs: Set<String>) =

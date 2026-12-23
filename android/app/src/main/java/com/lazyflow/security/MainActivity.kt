@@ -154,6 +154,10 @@ class MainActivity : FragmentActivity() {
             var themeMode by remember { mutableStateOf(store.getThemeMode()) }
             var showBootSplash by remember { mutableStateOf(true) }
             var showOnboarding by remember { mutableStateOf(!store.isOnboardingDone()) }
+            var showAppreciation by remember { mutableStateOf(store.isAppreciationPopupEnabled()) }
+            var customPrimary by remember { mutableStateOf(store.getCustomPrimaryColor()) }
+            var customSecondary by remember { mutableStateOf(store.getCustomSecondaryColor()) }
+            var customAccent by remember { mutableStateOf(store.getCustomAccentColor()) }
             var permTick by remember { mutableIntStateOf(0) }
 
             val notifLauncher = rememberLauncherForActivityResult(
@@ -191,7 +195,12 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            LazyFlowTheme(themeMode = themeMode) {
+            LazyFlowTheme(
+                themeMode = themeMode,
+                customPrimary = Color(customPrimary),
+                customSecondary = Color(customSecondary),
+                customAccent = Color(customAccent)
+            ) {
                 when {
                     showBootSplash -> BootSplash(onFinished = { showBootSplash = false })
                     showOnboarding -> OnboardingFlow(
@@ -246,14 +255,21 @@ class MainActivity : FragmentActivity() {
                             showOnboarding = false
                         }
                     )
-                    else -> LazyFlowApp(
-                        store = store,
-                        themeMode = themeMode,
-                        onChangeTheme = { mode ->
-                            themeMode = mode
-                            store.setThemeMode(mode)
-                        },
-                        perms = perms,
+                    else -> Box(modifier = Modifier.fillMaxSize()) {
+                        LazyFlowApp(
+                            store = store,
+                            themeMode = themeMode,
+                            onChangeTheme = { mode ->
+                                themeMode = mode
+                                store.setThemeMode(mode)
+                            },
+                            customPrimary = customPrimary,
+                            customSecondary = customSecondary,
+                            customAccent = customAccent,
+                            onChangeCustomPrimary = { customPrimary = it; store.setCustomPrimaryColor(it); themeMode = "custom"; store.setThemeMode("custom") },
+                            onChangeCustomSecondary = { customSecondary = it; store.setCustomSecondaryColor(it); themeMode = "custom"; store.setThemeMode("custom") },
+                            onChangeCustomAccent = { customAccent = it; store.setCustomAccentColor(it); themeMode = "custom"; store.setThemeMode("custom") },
+                            perms = perms,
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -270,6 +286,31 @@ class MainActivity : FragmentActivity() {
                             permTick++
                         }
                     )
+                        if (showAppreciation) {
+                            com.lazyflow.security.ui.components.AppreciationDialog(
+                                onStarRepo = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ItzPhantomm/LazyFlow"))
+                                        )
+                                    }
+                                    showAppreciation = false
+                                },
+                                onShare = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Check out LazyFlow — free, open-source Android antivirus, anti-scam, DNS shield & password vault powered by Rust!\nhttps://github.com/ItzPhantomm/LazyFlow/releases/latest"
+                                        )
+                                    }
+                                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share LazyFlow")) }
+                                    showAppreciation = false
+                                },
+                                onDismiss = { showAppreciation = false }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -281,6 +322,12 @@ private fun LazyFlowApp(
     store: SecurityStore,
     themeMode: String,
     onChangeTheme: (String) -> Unit,
+    customPrimary: Long,
+    customSecondary: Long,
+    customAccent: Long,
+    onChangeCustomPrimary: (Long) -> Unit,
+    onChangeCustomSecondary: (Long) -> Unit,
+    onChangeCustomAccent: (Long) -> Unit,
     perms: PermissionStates,
     onRequestNotifications: () -> Unit,
     onOpenAllFilesAccess: () -> Unit
@@ -721,6 +768,12 @@ private fun LazyFlowApp(
                 3 -> SettingsScreen(
                     themeMode = themeMode,
                     onChangeTheme = onChangeTheme,
+                    customPrimary = customPrimary,
+                    customSecondary = customSecondary,
+                    customAccent = customAccent,
+                    onChangeCustomPrimary = onChangeCustomPrimary,
+                    onChangeCustomSecondary = onChangeCustomSecondary,
+                    onChangeCustomAccent = onChangeCustomAccent,
                     realtimeEnabled = realtimeEnabled,
                     onToggleRealtime = {
                         realtimeEnabled = it
@@ -1534,6 +1587,12 @@ private fun ScamScreen(
 private fun SettingsScreen(
     themeMode: String,
     onChangeTheme: (String) -> Unit,
+    customPrimary: Long,
+    customSecondary: Long,
+    customAccent: Long,
+    onChangeCustomPrimary: (Long) -> Unit,
+    onChangeCustomSecondary: (Long) -> Unit,
+    onChangeCustomAccent: (Long) -> Unit,
     realtimeEnabled: Boolean,
     onToggleRealtime: (Boolean) -> Unit,
     vpnActive: Boolean,
@@ -1597,19 +1656,161 @@ private fun SettingsScreen(
     onRefresh: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val topCtx = LocalContext.current
+    val topStore = remember { SecurityStore(topCtx) }
     var vaultOpen by remember { mutableStateOf(false) }
+    var appreciationPopupEnabled by remember { mutableStateOf(topStore.isAppreciationPopupEnabled()) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = LfBrand.ScreenPad, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Appearance (Dark / Light / Material You Dynamic Wallpaper)
+        // TOP: Distinct Indigo/Violet Developer of FluentFlow Card (clickable -> GitHub profile)
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            colors = listOf(Color(0xFF2B1F4D), Color(0xFF1A203C))
+                        )
+                    )
+                    .border(1.dp, Color(0xFF8B7CFF).copy(alpha = 0.42f), RoundedCornerShape(26.dp))
+                    .clickable {
+                        runCatching {
+                            topCtx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ItzPhantomm"))
+                            )
+                        }
+                    }
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .border(1.dp, Color(0xFFC4B5FD).copy(alpha = 0.35f), RoundedCornerShape(15.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LazyFlowLogo(size = 28.dp)
+                        }
+                        Spacer(Modifier.width(13.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "COMPLEXITY ECOSYSTEM",
+                                color = Color(0xFFC4B5FD),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.1.sp
+                            )
+                            Text(
+                                "Developer of FluentFlow",
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp
+                            )
+                            Text(
+                                "@ItzPhantomm · Free & open source forever",
+                                color = Color(0xFFD6D3EE),
+                                fontSize = 11.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFC4B5FD).copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open GitHub profile",
+                                tint = Color(0xFFE9D5FF),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Apache-2.0", "v${BuildConfig.VERSION_NAME}", "Rules ${engineInfo.rulesVersion}").forEach { chip ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(0.75.dp, Color(0xFFC4B5FD).copy(alpha = 0.25f), CircleShape)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    chip,
+                                    color = Color(0xFFEDE9FE),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TOP: Minimal Material 3 Expressive Share Card
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(cs.secondaryContainer.copy(alpha = 0.52f))
+                    .border(1.dp, cs.secondary.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                    .clickable {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "Check out LazyFlow — free, open-source Android antivirus, anti-scam, DNS shield & password vault powered by Rust!\nhttps://github.com/ItzPhantomm/LazyFlow/releases/latest"
+                            )
+                        }
+                        runCatching { topCtx.startActivity(Intent.createChooser(shareIntent, "Share LazyFlow")) }
+                    }
+                    .padding(horizontal = 18.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surface.copy(alpha = 0.88f))
+                        .border(1.dp, cs.secondary.copy(alpha = 0.2f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Share LazyFlow", color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+                    Text("Send the official open-source link to friends", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier.clip(CircleShape).background(cs.primary).padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Share", color = cs.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Appearance (Auto / Dark / Light / Green / Custom Theme Maker)
         item {
             StaggerItem(0) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(spring(stiffness = Spring.StiffnessMedium))
                         .clip(RoundedCornerShape(LfBrand.RadiusCard))
                         .background(cs.surface)
                         .padding(16.dp),
@@ -1617,10 +1818,10 @@ private fun SettingsScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.Palette, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                        Text("Theme", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                        Text("Theme & Maker", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("dynamic" to "Auto", "dark" to "Dark", "light" to "Light", "green" to "Green").forEach { (id, label) ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("dynamic" to "Auto", "dark" to "Dark", "light" to "Light", "green" to "Green", "custom" to "Custom").forEach { (id, label) ->
                             val selected = themeMode == id
                             Box(
                                 modifier = Modifier
@@ -1629,19 +1830,50 @@ private fun SettingsScreen(
                                     .background(if (selected) cs.primary else cs.surfaceContainerHigh)
                                     .border(1.dp, if (selected) cs.primary else cs.outlineVariant, CircleShape)
                                     .clickable { onChangeTheme(id) }
-                                    .padding(vertical = 10.dp),
+                                    .padding(vertical = 9.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     label,
                                     color = if (selected) cs.onPrimary else cs.onSurface,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
                                 )
                             }
                         }
                     }
+                    AnimatedVisibility(visible = themeMode == "custom") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ThemeSwatchRow(
+                                label = "Primary",
+                                selectedArgb = customPrimary,
+                                swatches = listOf(0xFF7C9CFFL, 0xFF34D399L, 0xFFF472B6L, 0xFFFB923CL, 0xFFA78BFAL, 0xFF38BDF8L),
+                                onPick = onChangeCustomPrimary
+                            )
+                            ThemeSwatchRow(
+                                label = "Secondary",
+                                selectedArgb = customSecondary,
+                                swatches = listOf(0xFF5EEAD4L, 0xFF60A5FAL, 0xFFFBBF24L, 0xFFFDA4AFL, 0xFF818CF8L, 0xFF4ADE80L),
+                                onPick = onChangeCustomSecondary
+                            )
+                            ThemeSwatchRow(
+                                label = "Accent",
+                                selectedArgb = customAccent,
+                                swatches = listOf(0xFFC084FCL, 0xFF22D3EEL, 0xFFF87171L, 0xFFFACC15L, 0xFF2DD4BFL, 0xFFE879F9L),
+                                onPick = onChangeCustomAccent
+                            )
+                        }
+                    }
+                    ToggleSettingRow(
+                        "Appreciation popup on startup",
+                        "Shows a minimal thank-you card after startup with Star & Share",
+                        appreciationPopupEnabled,
+                        {
+                            appreciationPopupEnabled = it
+                            topStore.setAppreciationPopupEnabled(it)
+                        }
+                    )
                 }
             }
         }
@@ -2188,183 +2420,38 @@ private fun SettingsScreen(
             }
         }
 
-        // Minimal Material 3 Expressive Share Card (opens Android share sheet with official GitHub link)
-        item {
-            val shareCtx = LocalContext.current
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(cs.secondaryContainer.copy(alpha = 0.52f))
-                    .border(
-                        1.dp,
-                        cs.secondary.copy(alpha = 0.22f),
-                        RoundedCornerShape(24.dp)
-                    )
-                    .clickable {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "Check out LazyFlow — free, open-source Android antivirus, anti-scam, DNS shield & password vault powered by Rust!\nhttps://github.com/ItzPhantomm/LazyFlow/releases/latest"
-                            )
-                        }
-                        runCatching {
-                            shareCtx.startActivity(Intent.createChooser(shareIntent, "Share LazyFlow"))
-                        }
-                    }
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(cs.surface.copy(alpha = 0.88f))
-                        .border(1.dp, cs.secondary.copy(alpha = 0.2f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Share,
-                        contentDescription = null,
-                        tint = cs.primary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Share LazyFlow",
-                        color = cs.onSurface,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.2).sp
-                    )
-                    Text(
-                        "Send the official open-source link to friends",
-                        color = cs.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(cs.primary)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        "Share",
-                        color = cs.onPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
+    }
+}
 
-        // Expressive Material 3 Developer Watermark (clickable -> opens GitHub profile)
-        item {
-            val devCtx = LocalContext.current
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            colors = listOf(
-                                cs.primaryContainer.copy(alpha = 0.78f),
-                                cs.tertiaryContainer.copy(alpha = 0.58f),
-                                cs.surfaceContainerHigh
-                            )
+@Composable
+private fun ThemeSwatchRow(
+    label: String,
+    selectedArgb: Long,
+    swatches: List<Long>,
+    onPick: (Long) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(72.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            swatches.forEach { argb ->
+                val isSelected = selectedArgb == argb
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb))
+                        .border(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) cs.onSurface else Color.White.copy(alpha = 0.2f),
+                            shape = CircleShape
                         )
-                    )
-                    .border(
-                        1.dp,
-                        cs.primary.copy(alpha = 0.28f),
-                        RoundedCornerShape(28.dp)
-                    )
-                    .clickable {
-                        runCatching {
-                            devCtx.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ItzPhantomm"))
-                            )
-                        }
-                    }
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cs.surface.copy(alpha = 0.9f))
-                                .border(1.dp, cs.primary.copy(alpha = 0.22f), RoundedCornerShape(16.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            LazyFlowLogo(size = 30.dp)
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "COMPLEXITY ECOSYSTEM",
-                                color = cs.primary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.1.sp
-                            )
-                            Text(
-                                "Developer of FluentFlow",
-                                color = cs.onSurface,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.3).sp
-                            )
-                            Text(
-                                "@ItzPhantomm · Free & open source forever",
-                                color = cs.onSurfaceVariant,
-                                fontSize = 12.sp
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(cs.primary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = "Open GitHub profile",
-                                tint = cs.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf("Apache-2.0", "v${BuildConfig.VERSION_NAME}", "Rules ${engineInfo.rulesVersion}").forEach { chip ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(cs.surface.copy(alpha = 0.85f))
-                                    .border(0.75.dp, cs.outlineVariant.copy(alpha = 0.5f), CircleShape)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    chip,
-                                    color = cs.onSurface,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                        }
-                    }
-                }
+                        .clickable { onPick(argb) }
+                )
             }
         }
     }

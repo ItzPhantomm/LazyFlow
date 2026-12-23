@@ -10,6 +10,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -93,6 +94,33 @@ private val LazyFlowLightScheme = lightColorScheme(
     onError = Color.White
 )
 
+private fun customDarkScheme(primary: Color, secondary: Color, accent: Color) = darkColorScheme(
+    primary = primary,
+    onPrimary = if (primary.luminance() > 0.45f) Color(0xFF0B1018) else Color.White,
+    primaryContainer = primary.copy(alpha = 0.22f),
+    onPrimaryContainer = Color(0xFFEAF0FA),
+    secondary = secondary,
+    onSecondary = if (secondary.luminance() > 0.45f) Color(0xFF06161B) else Color.White,
+    secondaryContainer = secondary.copy(alpha = 0.20f),
+    onSecondaryContainer = Color(0xFFE4F6F8),
+    tertiary = accent,
+    onTertiary = if (accent.luminance() > 0.45f) Color(0xFF150A22) else Color.White,
+    tertiaryContainer = accent.copy(alpha = 0.22f),
+    onTertiaryContainer = Color(0xFFF3E8FF),
+    background = Color(0xFF0F1218),
+    onBackground = Color(0xFFE8EEF7),
+    surface = Color(0xFF161B24),
+    onSurface = Color(0xFFE8EEF7),
+    surfaceContainer = Color(0xFF1B212C),
+    surfaceContainerHigh = Color(0xFF232B39),
+    surfaceVariant = Color(0xFF242C3A),
+    onSurfaceVariant = Color(0xFFA6B3C7),
+    outline = Color(0xFF55657E),
+    outlineVariant = Color(0xFF2A3446),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A)
+)
+
 private val LazyFlowTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -131,17 +159,21 @@ private val LazyFlowTypography = Typography(
 @Composable
 fun LazyFlowTheme(
     themeMode: String = "dynamic",
+    customPrimary: Color = Color(0xFF7C9CFF),
+    customSecondary: Color = Color(0xFF5EEAD4),
+    customAccent: Color = Color(0xFFC084FC),
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
-        "dark", "green" -> true
+        "dark", "green", "custom" -> true
         "light" -> false
         else -> systemDark
     }
 
     val colorScheme = when {
+        themeMode == "custom" -> customDarkScheme(customPrimary, customSecondary, customAccent)
         themeMode == "green" -> LazyFlowGreenScheme
         themeMode == "dynamic" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

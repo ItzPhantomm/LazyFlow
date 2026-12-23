@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><strong>Download APK (v2.6.2)</strong></a> ·
+  <a href="https://github.com/ItzPhantomm/LazyFlow/releases/latest"><strong>Download APK (v2.7.0)</strong></a> ·
   <a href="./ARCHITECTURE.md">Architecture</a> ·
   <a href="./SECURITY.md">Security</a> ·
   <a href="./llms.txt">llms.txt</a>
