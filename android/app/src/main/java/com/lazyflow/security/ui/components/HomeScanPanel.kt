@@ -101,7 +101,7 @@ fun HomeScanPanel(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(if (isRunning) cs.primaryContainer else LfBrand.Safe.copy(alpha = 0.16f)),
+                        .background(if (isRunning) cs.primaryContainer else cs.secondary.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isRunning) {
@@ -111,7 +111,7 @@ fun HomeScanPanel(
                             strokeWidth = 2.5.dp
                         )
                     } else {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = LfBrand.Safe, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = cs.secondary, modifier = Modifier.size(22.dp))
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -229,7 +229,7 @@ private fun CheckStepRow(
             imageVector = if (done) Icons.Rounded.CheckCircle else icon,
             contentDescription = null,
             tint = when {
-                done -> LfBrand.Safe
+                done -> cs.secondary
                 active -> cs.primary
                 else -> cs.onSurfaceVariant
             },

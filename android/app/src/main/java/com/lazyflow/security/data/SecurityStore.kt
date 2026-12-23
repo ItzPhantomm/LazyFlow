@@ -108,6 +108,9 @@ class SecurityStore(private val context: Context) {
     fun getCustomGradientAngle(): Float = prefs.getFloat("custom_gradient_angle", 135f)
     fun setCustomGradientAngle(deg: Float) = prefs.edit().putFloat("custom_gradient_angle", deg).apply()
 
+    fun isCustomGradientEnabled(): Boolean = prefs.getBoolean("custom_gradient_enabled", false)
+    fun setCustomGradientEnabled(enabled: Boolean) = prefs.edit().putBoolean("custom_gradient_enabled", enabled).apply()
+
     // Privacy & Anti-Spyware Shield toggles (v3.0.0)
     fun isMicCamGuardEnabled(): Boolean = prefs.getBoolean("privacy_mic_cam_guard", true)
     fun setMicCamGuardEnabled(enabled: Boolean) = prefs.edit().putBoolean("privacy_mic_cam_guard", enabled).apply()

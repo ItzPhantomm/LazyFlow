@@ -386,13 +386,13 @@ private fun OnboardingPermCard(
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
-                .background(if (granted) LfBrand.Safe.copy(alpha = 0.16f) else cs.primaryContainer),
+                .background(if (granted) cs.secondary.copy(alpha = 0.16f) else cs.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (granted) Icons.Rounded.CheckCircle else icon,
                 contentDescription = null,
-                tint = if (granted) LfBrand.Safe else cs.primary,
+                tint = if (granted) cs.secondary else cs.primary,
                 modifier = Modifier.size(21.dp)
             )
         }
@@ -404,7 +404,7 @@ private fun OnboardingPermCard(
         }
         Spacer(Modifier.width(10.dp))
         if (granted) {
-            Text("Enabled", color = LfBrand.Safe, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Enabled", style = com.lazyflow.security.ui.theme.themedStatusTextStyle(12.sp, FontWeight.SemiBold))
         } else {
             Box(
                 modifier = Modifier

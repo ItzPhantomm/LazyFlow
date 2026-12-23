@@ -1,6 +1,12 @@
 package com.lazyflow.security.ui.theme
 
 import android.os.Build
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -10,6 +16,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -40,15 +47,16 @@ object LfBrand {
 }
 
 data class ThemeGradientConfig(
+    val enabled: Boolean = false,
     val stops: List<Color> = listOf(Color(0xFF2563EB), Color(0xFF06B6D4)),
     val angleDegrees: Float = 135f
 ) {
-    fun toBrush(widthPx: Float = 900f, heightPx: Float = 360f): Brush {
+    fun toBrush(widthPx: Float = 900f, heightPx: Float = 360f, shiftPhase: Float = 0f): Brush {
         val safeStops = if (stops.size >= 2) stops else listOf(Color(0xFF2563EB), Color(0xFF06B6D4))
-        val rad = angleDegrees * (PI / 180.0)
+        val rad = (angleDegrees + shiftPhase * 28f) * (PI / 180.0)
         val dx = cos(rad).toFloat()
         val dy = sin(rad).toFloat()
-        val cx = widthPx / 2f
+        val cx = widthPx / 2f + (shiftPhase - 0.5f) * widthPx * 0.28f
         val cy = heightPx / 2f
         val half = kotlin.math.max(widthPx, heightPx) / 2f
         return Brush.linearGradient(
@@ -60,6 +68,44 @@ data class ThemeGradientConfig(
 }
 
 val LocalThemeGradient = staticCompositionLocalOf { ThemeGradientConfig() }
+
+/**
+ * Returns a slow, subtle, flawlessly animated gradient Brush when custom gradient is enabled,
+ * or null when disabled (so components fall back cleanly to solid primary / secondary colors).
+ */
+@Composable
+fun rememberAnimatedThemeBrush(widthPx: Float = 900f, heightPx: Float = 260f): Brush? {
+    val cfg = LocalThemeGradient.current
+    if (!cfg.enabled) return null
+    val inf = rememberInfiniteTransition(label = "themeGradShift")
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "themeGradPhase"
+    )
+    return cfg.toBrush(widthPx = widthPx, heightPx = heightPx, shiftPhase = phase)
+}
+
+/**
+ * Status/accent text color helper: uses animated gradient Brush when enabled,
+ * otherwise uses the theme's secondary color (replacing hardcoded green text).
+ */
+@Composable
+fun themedStatusTextStyle(
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight = FontWeight.Medium
+): TextStyle {
+    val brush = rememberAnimatedThemeBrush(widthPx = 520f, heightPx = 80f)
+    return if (brush != null) {
+        TextStyle(brush = brush, fontSize = fontSize, fontWeight = fontWeight)
+    } else {
+        TextStyle(color = MaterialTheme.colorScheme.secondary, fontSize = fontSize, fontWeight = fontWeight)
+    }
+}
 
 private val LazyFlowDarkScheme = darkColorScheme(
     primary = Color(0xFF8AB4F8),
@@ -211,6 +257,7 @@ fun LazyFlowTheme(
     customPrimary: Color = Color(0xFF7C9CFF),
     customSecondary: Color = Color(0xFF5EEAD4),
     customAccent: Color = Color(0xFFC084FC),
+    gradientEnabled: Boolean = false,
     gradientStops: List<Color> = listOf(customPrimary, customSecondary, customAccent),
     gradientAngle: Float = 135f,
     content: @Composable () -> Unit
@@ -233,13 +280,15 @@ fun LazyFlowTheme(
         else -> LazyFlowLightScheme
     }
 
-    val resolvedGradient = if (themeMode == "custom") {
+    val resolvedGradient = if (themeMode == "custom" && gradientEnabled) {
         ThemeGradientConfig(
+            enabled = true,
             stops = if (gradientStops.size >= 2) gradientStops else listOf(customPrimary, customSecondary, customAccent),
             angleDegrees = gradientAngle
         )
     } else {
         ThemeGradientConfig(
+            enabled = false,
             stops = listOf(colorScheme.primary, colorScheme.secondary, colorScheme.tertiary),
             angleDegrees = gradientAngle
         )

@@ -546,7 +546,7 @@ fun PasswordVaultScreen(
                         progress = { (checkup.score / 100f).coerceIn(0.05f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(7.dp),
                         color = when {
-                            checkup.score >= 80 -> LfBrand.Safe
+                            checkup.score >= 80 -> cs.secondary
                             checkup.score >= 55 -> LfBrand.Caution
                             else -> LfBrand.Danger
                         },

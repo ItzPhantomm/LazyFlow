@@ -149,6 +149,7 @@ fun SlidingNavBar(
                 label = "pillStretch"
             )
 
+            val gradBrush = com.lazyflow.security.ui.theme.rememberAnimatedThemeBrush(widthPx = 220f, heightPx = 90f)
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset, y = 4.dp)
@@ -156,14 +157,21 @@ fun SlidingNavBar(
                     .height(32.dp)
                     .graphicsLayer { scaleX = indicatorScaleX }
                     .clip(CircleShape)
-                    .background(cs.primaryContainer)
+                    .then(
+                        if (gradBrush != null) Modifier.background(gradBrush)
+                        else Modifier.background(cs.primaryContainer)
+                    )
             )
 
             Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
                 items.forEachIndexed { idx, (label, icon) ->
                     val selected = idx == selectedIndex
                     val iconTint by animateColorAsState(
-                        targetValue = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                        targetValue = when {
+                            selected && gradBrush != null -> Color.White
+                            selected -> cs.onPrimaryContainer
+                            else -> cs.onSurfaceVariant
+                        },
                         animationSpec = tween(220),
                         label = "navIcon"
                     )
@@ -321,6 +329,7 @@ fun SpringPillButton(
     icon: ImageVector? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val gradBrush = com.lazyflow.security.ui.theme.rememberAnimatedThemeBrush(widthPx = 680f, heightPx = 120f)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -328,22 +337,48 @@ fun SpringPillButton(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "pillScale"
     )
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interaction,
-        shape = CircleShape,
-        modifier = modifier
-            .height(50.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale },
-        colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
-        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp)
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
+    if (gradBrush != null && enabled) {
+        Box(
+            modifier = modifier
+                .height(50.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(CircleShape)
+                .background(gradBrush)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    onClick = onClick
+                )
+                .padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    } else {
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            interactionSource = interaction,
+            shape = CircleShape,
+            modifier = modifier
+                .height(50.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale },
+            colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
+            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp)
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -391,7 +426,7 @@ fun VerdictChip(level: String) {
         "high_risk" -> Triple(LfBrand.Danger.copy(alpha = 0.16f), LfBrand.Danger, "High risk")
         "caution" -> Triple(LfBrand.Caution.copy(alpha = 0.16f), LfBrand.Caution, "Caution")
         "info" -> Triple(cs.surfaceContainerHigh, cs.onSurfaceVariant, "Info")
-        else -> Triple(LfBrand.Safe.copy(alpha = 0.16f), LfBrand.Safe, "Clean")
+        else -> Triple(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f), MaterialTheme.colorScheme.secondary, "Clean")
     }
     Box(
         modifier = Modifier

@@ -83,6 +83,8 @@ fun ThemeMakerPanel(
     primaryArgb: Long,
     secondaryArgb: Long,
     accentArgb: Long,
+    gradientEnabled: Boolean,
+    onGradientEnabledChange: (Boolean) -> Unit,
     gradientStops: List<Long>,
     gradientAngle: Float,
     onPrimaryChange: (Long) -> Unit,
@@ -95,11 +97,16 @@ fun ThemeMakerPanel(
     var pickerTarget by remember { mutableStateOf<String?>(null) } // "primary" | "secondary" | "accent" | "stop:idx"
     var pickerInitial by remember { mutableStateOf(primaryArgb) }
 
-    val previewBrush = remember(gradientStops, gradientAngle) {
-        ThemeGradientConfig(
-            stops = gradientStops.map { Color(it) },
-            angleDegrees = gradientAngle
-        ).toBrush(widthPx = 900f, heightPx = 220f)
+    val previewBrush = remember(gradientEnabled, gradientStops, gradientAngle, primaryArgb) {
+        if (gradientEnabled) {
+            ThemeGradientConfig(
+                enabled = true,
+                stops = gradientStops.map { Color(it) },
+                angleDegrees = gradientAngle
+            ).toBrush(widthPx = 900f, heightPx = 220f)
+        } else {
+            Brush.linearGradient(listOf(Color(primaryArgb), Color(primaryArgb)))
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -113,8 +120,8 @@ fun ThemeMakerPanel(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Live theme preview",
-                    color = if (Color(gradientStops.firstOrNull() ?: primaryArgb).luminance() > 0.55f) Color(0xFF0F131A) else Color.White,
+                    if (gradientEnabled) "Live animated gradient preview" else "Live solid theme preview",
+                    color = if (Color(if (gradientEnabled) gradientStops.firstOrNull() ?: primaryArgb else primaryArgb).luminance() > 0.55f) Color(0xFF0F131A) else Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -172,8 +179,28 @@ fun ThemeMakerPanel(
             pickerTarget = "accent"
         }
 
-        // Multi-stop Gradient Builder
-        Column(
+        // Explicit Enable Gradient Toggle (separates flat Custom theme from animated Gradient mode)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(cs.surfaceContainer)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Enable animated gradient", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (gradientEnabled) "Active on buttons, nav pill & status accents" else "Off · using flat solid primary/secondary/accent",
+                    color = cs.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
+            VisibleSwitch(checked = gradientEnabled, onCheckedChange = onGradientEnabledChange)
+        }
+
+        // Multi-stop Gradient Builder (shown when gradient is enabled)
+        if (gradientEnabled) Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))

@@ -160,6 +160,7 @@ class MainActivity : FragmentActivity() {
             var customPrimary by remember { mutableStateOf(store.getCustomPrimaryColor()) }
             var customSecondary by remember { mutableStateOf(store.getCustomSecondaryColor()) }
             var customAccent by remember { mutableStateOf(store.getCustomAccentColor()) }
+            var gradientEnabled by remember { mutableStateOf(store.isCustomGradientEnabled()) }
             var gradientStops by remember { mutableStateOf(store.getCustomGradientStops()) }
             var gradientAngle by remember { mutableFloatStateOf(store.getCustomGradientAngle()) }
             var permTick by remember { mutableIntStateOf(0) }
@@ -214,6 +215,7 @@ class MainActivity : FragmentActivity() {
                 customPrimary = Color(customPrimary),
                 customSecondary = Color(customSecondary),
                 customAccent = Color(customAccent),
+                gradientEnabled = gradientEnabled,
                 gradientStops = gradientStops.map { Color(it) },
                 gradientAngle = gradientAngle
             ) {
@@ -285,6 +287,8 @@ class MainActivity : FragmentActivity() {
                             onChangeCustomPrimary = { customPrimary = it; store.setCustomPrimaryColor(it); themeMode = "custom"; store.setThemeMode("custom") },
                             onChangeCustomSecondary = { customSecondary = it; store.setCustomSecondaryColor(it); themeMode = "custom"; store.setThemeMode("custom") },
                             onChangeCustomAccent = { customAccent = it; store.setCustomAccentColor(it); themeMode = "custom"; store.setThemeMode("custom") },
+                            gradientEnabled = gradientEnabled,
+                            onChangeGradientEnabled = { gradientEnabled = it; store.setCustomGradientEnabled(it) },
                             gradientStops = gradientStops,
                             gradientAngle = gradientAngle,
                             onChangeGradientStops = { gradientStops = it; store.setCustomGradientStops(it) },
@@ -348,6 +352,8 @@ private fun LazyFlowApp(
     onChangeCustomPrimary: (Long) -> Unit,
     onChangeCustomSecondary: (Long) -> Unit,
     onChangeCustomAccent: (Long) -> Unit,
+    gradientEnabled: Boolean,
+    onChangeGradientEnabled: (Boolean) -> Unit,
     gradientStops: List<Long>,
     gradientAngle: Float,
     onChangeGradientStops: (List<Long>) -> Unit,
@@ -816,6 +822,8 @@ private fun LazyFlowApp(
                     onChangeCustomPrimary = onChangeCustomPrimary,
                     onChangeCustomSecondary = onChangeCustomSecondary,
                     onChangeCustomAccent = onChangeCustomAccent,
+                    gradientEnabled = gradientEnabled,
+                    onChangeGradientEnabled = onChangeGradientEnabled,
                     gradientStops = gradientStops,
                     gradientAngle = gradientAngle,
                     onChangeGradientStops = onChangeGradientStops,
@@ -1381,7 +1389,7 @@ private fun ScanScreen(
             item {
                 Text(
                     if (flagged.isEmpty()) "All ${results.size} apps look clean" else "${flagged.size} findings of ${results.size} apps",
-                    color = if (flagged.isEmpty()) LfBrand.Safe else cs.onSurfaceVariant,
+                    color = if (flagged.isEmpty()) cs.secondary else cs.onSurfaceVariant,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 4.dp)
@@ -1569,7 +1577,7 @@ private fun ScamScreen(
                     when (v.level) {
                         "high_risk" -> LfBrand.Danger
                         "caution" -> LfBrand.Caution
-                        else -> LfBrand.Safe
+                        else -> cs.secondary
                     },
                     tween(300),
                     label = "rcol"
@@ -1639,6 +1647,8 @@ private fun SettingsScreen(
     onChangeCustomPrimary: (Long) -> Unit,
     onChangeCustomSecondary: (Long) -> Unit,
     onChangeCustomAccent: (Long) -> Unit,
+    gradientEnabled: Boolean,
+    onChangeGradientEnabled: (Boolean) -> Unit,
     gradientStops: List<Long>,
     gradientAngle: Float,
     onChangeGradientStops: (List<Long>) -> Unit,
@@ -1960,6 +1970,8 @@ private fun SettingsScreen(
                             primaryArgb = customPrimary,
                             secondaryArgb = customSecondary,
                             accentArgb = customAccent,
+                            gradientEnabled = gradientEnabled,
+                            onGradientEnabledChange = onChangeGradientEnabled,
                             gradientStops = gradientStops,
                             gradientAngle = gradientAngle,
                             onPrimaryChange = onChangeCustomPrimary,
@@ -2033,7 +2045,7 @@ private fun SettingsScreen(
                     Text(
                         text = if (pending.isEmpty()) "All permissions enabled" else "Required permissions (${pending.size} left)",
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (pending.isEmpty()) LfBrand.Safe else cs.onSurface
+                        color = if (pending.isEmpty()) cs.secondary else cs.onSurface
                     )
                     if (pending.isEmpty()) {
                         Text(
@@ -2452,7 +2464,7 @@ private fun SettingsScreen(
                                     shizukuStatus.installed -> "Installed · open Shizuku and tap Start"
                                     else -> "Not installed · optional for deeper non-root checks"
                                 },
-                                color = if (shizukuStatus.granted) LfBrand.Safe else cs.onSurfaceVariant,
+                                color = if (shizukuStatus.granted) cs.secondary else cs.onSurfaceVariant,
                                 fontSize = 11.sp
                             )
                         }
@@ -2735,11 +2747,15 @@ private fun ServiceLinkRow(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = if (connected) LfBrand.Safe else cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = if (connected) cs.secondary else cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = if (connected) LfBrand.Safe else cs.onSurfaceVariant, fontSize = 11.sp)
+            if (connected) {
+                Text(subtitle, style = com.lazyflow.security.ui.theme.themedStatusTextStyle(11.sp, FontWeight.Medium))
+            } else {
+                Text(subtitle, color = cs.onSurfaceVariant, fontSize = 11.sp)
+            }
         }
         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
     }
