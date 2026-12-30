@@ -6,7 +6,7 @@
 
 - **Name:** LazyFlow
 - **Package ID:** `com.lazyflow.security`
-- **Latest Version:** `3.0.2` (`versionCode = 29`), Rust core `0.3.0`
+- **Latest Version:** `3.2.0` (`versionCode = 32`), Rust core `0.4.0`
 - **Platform:** Android 8.0+ (`minSdk = 26`, `targetSdk = 35`), ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`
 - **License:** Apache-2.0 (free forever, open source, no paywalls, no ads)
 - **Repository:** https://github.com/ItzPhantomm/LazyFlow
@@ -38,9 +38,9 @@
 
 ## Key Files
 
-- `rust/lazyflow-core/src/lib.rs` — JNI exports & 16 unit tests
+- `rust/lazyflow-core/src/lib.rs` — JNI exports & 25 unit tests
 - `rust/lazyflow-core/src/archive.rs` — Bounded APK/ZIP deep entry scanner
-- `rust/lazyflow-core/src/feeds.rs` — Dynamic hosts/plain-text/Adblock feed engine
+- `rust/lazyflow-core/src/feeds.rs` — Dynamic hosts/plain-text/Adblock feed engine with 64 KB Bloom pre-filter
 - `rust/lazyflow-core/src/scam.rs` — Phishing, IP-logger, typosquatting, homograph & DGA detectors
 - `rust/lazyflow-core/src/adblock.rs` — Ad, sponsor, tracker/cookie-sync & NSFW rules
 - `rust/lazyflow-core/src/signatures.rs` — SHA-256 & byte-pattern malware signatures
