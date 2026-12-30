@@ -39,6 +39,57 @@ class SecurityStore(private val context: Context) {
     fun getCustomDns(): String = prefs.getString("custom_dns", "") ?: ""
     fun setCustomDns(ip: String) = prefs.edit().putString("custom_dns", ip.trim()).apply()
 
+    // Encrypted DNS mode: "doh" (DNS-over-HTTPS), "dot" (DNS-over-TLS), "udp" (plain fast UDP)
+    fun getEncryptedDnsMode(): String = prefs.getString("encrypted_dns_mode", "doh") ?: "doh"
+    fun setEncryptedDnsMode(mode: String) = prefs.edit().putString("encrypted_dns_mode", mode).apply()
+
+    // Custom domain blocklist (user-defined)
+    fun getCustomBlocklist(): Set<String> =
+        prefs.getStringSet("custom_blocklist", emptySet())?.toSet() ?: emptySet()
+    fun addCustomBlock(domain: String) {
+        val clean = normalizeDomain(domain)
+        if (clean.isBlank()) return
+        val next = getCustomBlocklist().toMutableSet().apply { add(clean) }
+        prefs.edit().putStringSet("custom_blocklist", next).apply()
+    }
+    fun removeCustomBlock(domain: String) {
+        val clean = normalizeDomain(domain)
+        val next = getCustomBlocklist().toMutableSet().apply { remove(clean) }
+        prefs.edit().putStringSet("custom_blocklist", next).apply()
+    }
+    fun isCustomBlocked(domain: String): Boolean {
+        val host = normalizeDomain(domain)
+        if (host.isBlank()) return false
+        return getCustomBlocklist().any { rule -> host == rule || host.endsWith(".$rule") }
+    }
+
+    private fun normalizeDomain(raw: String): String = raw.trim().lowercase()
+        .removePrefix("https://").removePrefix("http://")
+        .substringBefore("/").substringBefore(":").removePrefix("www.")
+
+    // Per-category DNS block counters (Ads, Sponsor, Tracker, NSFW, Malware, Custom)
+    fun incrementDnsCategoryCount(category: String) {
+        val key = "dns_cat_count_$category"
+        prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
+    }
+    fun getDnsCategoryCounts(): Map<String, Int> {
+        val cats = listOf("Ads", "Sponsor", "Tracker", "NSFW", "Malware", "Custom")
+        return cats.associateWith { prefs.getInt("dns_cat_count_$it", 0) }
+    }
+    fun resetDnsCategoryCounts() {
+        val ed = prefs.edit()
+        listOf("Ads", "Sponsor", "Tracker", "NSFW", "Malware", "Custom").forEach {
+            ed.remove("dns_cat_count_$it")
+        }
+        ed.apply()
+    }
+
+    // Scheduled background scan & Downloads watcher (Batch 2)
+    fun isScheduledScanEnabled(): Boolean = prefs.getBoolean("scheduled_scan_enabled", false)
+    fun setScheduledScanEnabled(enabled: Boolean) = prefs.edit().putBoolean("scheduled_scan_enabled", enabled).apply()
+    fun isDownloadWatcherEnabled(): Boolean = prefs.getBoolean("download_watcher_enabled", true)
+    fun setDownloadWatcherEnabled(enabled: Boolean) = prefs.edit().putBoolean("download_watcher_enabled", enabled).apply()
+
     fun isPrivacyEnhancerEnabled(): Boolean = prefs.getBoolean("privacy_enhancer_enabled", true)
     fun setPrivacyEnhancerEnabled(enabled: Boolean) = prefs.edit().putBoolean("privacy_enhancer_enabled", enabled).apply()
 
@@ -158,16 +209,23 @@ class SecurityStore(private val context: Context) {
     }
 
     fun addAllowlist(item: String) {
-        val next = getAllowlist().toMutableSet().apply { add(item) }
+        val clean = normalizeDomain(item)
+        if (clean.isBlank()) return
+        val next = getAllowlist().toMutableSet().apply { add(clean) }
         prefs.edit().putStringSet("allowlist", next).apply()
     }
 
     fun removeAllowlist(item: String) {
-        val next = getAllowlist().toMutableSet().apply { remove(item) }
+        val clean = normalizeDomain(item)
+        val next = getAllowlist().toMutableSet().apply { remove(clean) }
         prefs.edit().putStringSet("allowlist", next).apply()
     }
 
-    fun isAllowlisted(item: String): Boolean = getAllowlist().contains(item)
+    fun isAllowlisted(item: String): Boolean {
+        val host = normalizeDomain(item)
+        if (host.isBlank()) return false
+        return getAllowlist().any { rule -> host == rule || host.endsWith(".$rule") }
+    }
 
     fun saveLastSummary(summary: ScanSummary) {
         val obj = JSONObject().apply {

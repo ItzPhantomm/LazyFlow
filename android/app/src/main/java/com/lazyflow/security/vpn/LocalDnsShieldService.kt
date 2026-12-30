@@ -11,16 +11,25 @@ import android.os.ParcelFileDescriptor
 import com.lazyflow.security.MainActivity
 import com.lazyflow.security.core.NativeEngine
 import com.lazyflow.security.data.SecurityStore
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 
 /**
@@ -163,24 +172,36 @@ class LocalDnsShieldService : VpnService() {
         val domain = parseDnsQuestionName(dnsPayload)
 
         val blocked = if (domain != null && !store.isAllowlisted(domain)) {
-            NativeEngine.checkDnsHost(domain)
-                ?: if (store.isNsfwBlockEnabled()) NativeEngine.checkNsfwHost(domain) else null
-                ?: run {
-                    val adSig = NativeEngine.checkAdOrSponsorHost(domain)
-                    when (adSig?.ruleId) {
-                        "LF-AD-0001" -> if (store.isAdBlockerEnabled()) adSig else null
-                        "LF-SPN-0001" -> if (store.isSponsorBlockerEnabled()) adSig else null
-                        else -> null
-                    }
+            val customHit = if (store.isCustomBlocked(domain)) {
+                "Custom" to Pair("LF-USR-0001", "Blocked by your custom domain rule")
+            } else null
+            customHit ?: run {
+                val threat = NativeEngine.checkDnsHost(domain)
+                if (threat != null) "Malware" to Pair(threat.ruleId, threat.evidence) else null
+            } ?: run {
+                val nsfw = if (store.isNsfwBlockEnabled()) NativeEngine.checkNsfwHost(domain) else null
+                if (nsfw != null) "NSFW" to Pair(nsfw.ruleId, nsfw.evidence) else null
+            } ?: run {
+                val adSig = NativeEngine.checkAdOrSponsorHost(domain)
+                when (adSig?.ruleId) {
+                    "LF-AD-0001" -> if (store.isAdBlockerEnabled()) "Ads" to Pair(adSig.ruleId, adSig.evidence) else null
+                    "LF-SPN-0001" -> if (store.isSponsorBlockerEnabled()) "Sponsor" to Pair(adSig.ruleId, adSig.evidence) else null
+                    else -> null
                 }
-                ?: if (store.isPrivacyEnhancerEnabled() || store.isAutoRejectCookiesEnabled()) {
+            } ?: run {
+                val tracker = if (store.isPrivacyEnhancerEnabled() || store.isAutoRejectCookiesEnabled()) {
                     NativeEngine.checkPrivacyTrackerHost(domain)
                 } else null
+                if (tracker != null) "Tracker" to Pair(tracker.ruleId, tracker.evidence) else null
+            }
         } else null
 
         val responseDns = if (blocked != null && domain != null) {
-            store.logDnsBlock(domain, blocked.ruleId, blocked.evidence)
-            store.logEvent("Blocked: $domain", "${blocked.ruleId} · ${blocked.evidence}", "caution")
+            val (category, meta) = blocked
+            val (ruleId, evidence) = meta
+            store.incrementDnsCategoryCount(category)
+            store.logDnsBlock(domain, ruleId, evidence)
+            store.logEvent("Blocked: $domain", "$category · $ruleId · $evidence", "caution")
             buildNxDomainResponse(dnsPayload)
         } else {
             val qType = if (dnsPayload.size >= 16) {
@@ -233,7 +254,48 @@ class LocalDnsShieldService : VpnService() {
         } else base
     }
 
+    private val dohEndpoints = listOf(
+        "https://1.1.1.1/dns-query" to "Cloudflare DoH",
+        "https://dns.adguard-dns.com/dns-query" to "AdGuard DoH",
+        "https://dns.quad9.net/dns-query" to "Quad9 DoH"
+    )
+
+    private val dotEndpoints = listOf(
+        Triple("1.1.1.1", "cloudflare-dns.com", "Cloudflare DoT"),
+        Triple("94.140.14.14", "dns.adguard-dns.com", "AdGuard DoT"),
+        Triple("9.9.9.9", "dns.quad9.net", "Quad9 DoT")
+    )
+
     private fun forwardDnsQuery(query: ByteArray, store: SecurityStore): ByteArray? {
+        val mode = store.getEncryptedDnsMode()
+        if (mode == "doh") {
+            val urls = if (store.isNsfwBlockEnabled()) {
+                listOf("https://1.1.1.3/dns-query" to "Cloudflare Family DoH") + dohEndpoints
+            } else dohEndpoints
+            for ((url, label) in urls) {
+                val t0 = System.nanoTime()
+                val resp = forwardDohQuery(url, query)
+                if (resp != null) {
+                    currentUpstream = label
+                    lastLatencyMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                    return resp
+                }
+            }
+        } else if (mode == "dot") {
+            val servers = if (store.isNsfwBlockEnabled()) {
+                listOf(Triple("1.1.1.3", "family.cloudflare-dns.com", "Cloudflare Family DoT")) + dotEndpoints
+            } else dotEndpoints
+            for ((ip, sni, label) in servers) {
+                val t0 = System.nanoTime()
+                val resp = forwardDotQuery(ip, sni, query)
+                if (resp != null) {
+                    currentUpstream = label
+                    lastLatencyMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                    return resp
+                }
+            }
+        }
+        // Fast UDP fallback so internet never stalls if encrypted DNS is blocked on a captive Wi-Fi
         for (ip in selectUpstreams(store)) {
             val t0 = System.nanoTime()
             val resp = runCatching {
@@ -256,6 +318,63 @@ class LocalDnsShieldService : VpnService() {
         }
         return null
     }
+
+    private fun forwardDohQuery(endpoint: String, query: ByteArray): ByteArray? = runCatching {
+        val baseFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val conn = (URL(endpoint).openConnection() as HttpsURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 1400
+            readTimeout = 1400
+            doOutput = true
+            setRequestProperty("Content-Type", "application/dns-message")
+            setRequestProperty("Accept", "application/dns-message")
+            sslSocketFactory = object : SSLSocketFactory() {
+                override fun getDefaultCipherSuites() = baseFactory.defaultCipherSuites
+                override fun getSupportedCipherSuites() = baseFactory.supportedCipherSuites
+                override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean) =
+                    baseFactory.createSocket(s, host, port, autoClose).also { protect(it) }
+                override fun createSocket(host: String?, port: Int) =
+                    baseFactory.createSocket(host, port).also { protect(it) }
+                override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int) =
+                    baseFactory.createSocket(host, port, localHost, localPort).also { protect(it) }
+                override fun createSocket(host: InetAddress?, port: Int) =
+                    baseFactory.createSocket(host, port).also { protect(it) }
+                override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) =
+                    baseFactory.createSocket(address, port, localAddress, localPort).also { protect(it) }
+            }
+        }
+        try {
+            conn.outputStream.use { it.write(query) }
+            if (conn.responseCode in 200..299) {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (bytes.size >= 12) bytes else null
+            } else null
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun forwardDotQuery(ip: String, sniHost: String, query: ByteArray): ByteArray? = runCatching {
+        val raw = Socket()
+        protect(raw)
+        raw.connect(InetSocketAddress(ip, 853), 1400)
+        raw.soTimeout = 1400
+        val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val tls = (factory.createSocket(raw, sniHost, 853, true) as SSLSocket)
+        tls.use { socket ->
+            socket.startHandshake()
+            val out = DataOutputStream(socket.outputStream)
+            out.writeShort(query.size)
+            out.write(query)
+            out.flush()
+            val inp = DataInputStream(socket.inputStream)
+            val respLen = inp.readUnsignedShort()
+            if (respLen < 12 || respLen > 4096) return@runCatching null
+            val resp = ByteArray(respLen)
+            inp.readFully(resp)
+            resp
+        }
+    }.getOrNull()
 
     private fun buildNxDomainResponse(query: ByteArray): ByteArray {
         val resp = query.copyOf()

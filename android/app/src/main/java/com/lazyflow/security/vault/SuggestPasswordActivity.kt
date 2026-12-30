@@ -138,12 +138,28 @@ class SuggestPasswordActivity : FragmentActivity() {
                         setTextViewText(R.id.af_title, "Strong password")
                         setTextViewText(R.id.af_subtitle, "$length characters")
                     }
-                    val dsBuilder = Dataset.Builder(presentation)
-                    passIds.forEach { pid ->
-                        dsBuilder.setValue(pid, AutofillValue.forText(password))
+                    val dataset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val pres = android.service.autofill.Presentations.Builder()
+                            .setMenuPresentation(presentation)
+                            .build()
+                        Dataset.Builder(pres).apply {
+                            passIds.forEach { pid ->
+                                setField(
+                                    pid,
+                                    android.service.autofill.Field.Builder()
+                                        .setValue(AutofillValue.forText(password))
+                                        .build()
+                                )
+                            }
+                        }.build()
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Dataset.Builder(presentation).apply {
+                            passIds.forEach { pid -> setValue(pid, AutofillValue.forText(password)) }
+                        }.build()
                     }
                     val resultIntent = Intent().apply {
-                        putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dsBuilder.build())
+                        putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset)
                     }
                     setResult(Activity.RESULT_OK, resultIntent)
                     finish()

@@ -2122,6 +2122,79 @@ private fun SettingsScreen(
                         Icon(Icons.Rounded.Tune, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
                         Text("Advanced configuration", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                     }
+                    Text("Encrypted DNS protocol", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    var dnsMode by remember { mutableStateOf(topStore.getEncryptedDnsMode()) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("doh" to "DoH (HTTPS)", "dot" to "DoT (TLS)", "udp" to "Fast UDP").forEach { (id, label) ->
+                            val selected = dnsMode == id
+                            androidx.compose.material3.FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    dnsMode = id
+                                    topStore.setEncryptedDnsMode(id)
+                                    onRefresh()
+                                },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    var rulesTick by remember { mutableIntStateOf(0) }
+                    val catCounts = remember(dnsBlocks, rulesTick) { topStore.getDnsCategoryCounts() }
+                    val totalCatBlocks = catCounts.values.sum()
+                    if (totalCatBlocks > 0) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(LfBrand.RadiusInner))
+                                .background(cs.surfaceContainer)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "DNS blocks by category ($totalCatBlocks)",
+                                    color = cs.onSurface,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(onClick = { topStore.resetDnsCategoryCounts(); rulesTick++; onRefresh() }) {
+                                    Text("Reset", color = cs.onSurfaceVariant, fontSize = 11.sp)
+                                }
+                            }
+                            Text(
+                                catCounts.entries.filter { it.value > 0 }.joinToString(" · ") { "${it.key}: ${it.value}" },
+                                color = cs.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    var showDnsRulesDialog by remember { mutableStateOf(false) }
+                    var customBlockCount by remember { mutableIntStateOf(topStore.getCustomBlocklist().size) }
+                    TextButton(onClick = { showDnsRulesDialog = true }) {
+                        Text(
+                            "Custom DNS rules (${allowlist.size} allow · $customBlockCount block)",
+                            color = cs.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (showDnsRulesDialog) {
+                        CustomDnsRulesDialog(
+                            store = topStore,
+                            onChanged = {
+                                customBlockCount = topStore.getCustomBlocklist().size
+                                onRefresh()
+                            },
+                            onDismiss = { showDnsRulesDialog = false }
+                        )
+                    }
                     ToggleSettingRow(
                         "Smart DNS rotator",
                         "Rotates AdGuard, Cloudflare Sec, Quad9 & Mullvad · active: ${LocalDnsShieldService.currentUpstream}",
@@ -2775,6 +2848,96 @@ private fun ServiceLinkRow(
 }
 
 private fun formatTime(ms: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+@Composable
+private fun CustomDnsRulesDialog(
+    store: SecurityStore,
+    onChanged: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    var input by remember { mutableStateOf("") }
+    var tab by remember { mutableIntStateOf(0) } // 0 = Blocklist, 1 = Allowlist
+    var blocklist by remember { mutableStateOf(store.getCustomBlocklist().sorted()) }
+    var allowlist by remember { mutableStateOf(store.getAllowlist().sorted()) }
+
+    fun reload() {
+        blocklist = store.getCustomBlocklist().sorted()
+        allowlist = store.getAllowlist().sorted()
+        onChanged()
+    }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Custom DNS rules") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilterChip(
+                        selected = tab == 0,
+                        onClick = { tab = 0 },
+                        label = { Text("Block (${blocklist.size})", fontSize = 11.sp) }
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = tab == 1,
+                        onClick = { tab = 1 },
+                        label = { Text("Allow (${allowlist.size})", fontSize = 11.sp) }
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = { Text("example.com", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    TextButton(
+                        enabled = input.isNotBlank(),
+                        onClick = {
+                            if (tab == 0) store.addCustomBlock(input) else store.addAllowlist(input)
+                            input = ""
+                            reload()
+                        }
+                    ) { Text("Add", color = cs.primary, fontWeight = FontWeight.SemiBold) }
+                }
+                val items = if (tab == 0) blocklist else allowlist
+                if (items.isEmpty()) {
+                    Text(
+                        if (tab == 0) "No custom blocked domains yet." else "No allowed domains yet.",
+                        color = cs.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.height(200.dp)) {
+                        items(items) { domain ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(domain, color = cs.onSurface, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    if (tab == 0) store.removeCustomBlock(domain) else store.removeAllowlist(domain)
+                                    reload()
+                                }) { Text("Remove", color = LfBrand.Danger, fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done", color = cs.primary) }
+        }
+    )
+}
 
 @Composable
 private fun DnsBypassPickerDialog(

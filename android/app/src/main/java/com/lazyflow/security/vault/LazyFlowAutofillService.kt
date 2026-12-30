@@ -7,9 +7,11 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
+import android.service.autofill.Field
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.service.autofill.Presentations
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
@@ -49,6 +51,31 @@ class LazyFlowAutofillService : AutofillService() {
         }
     }
 
+    private fun buildDataset(
+        title: String,
+        subtitle: String,
+        fields: List<Pair<AutofillId, AutofillValue?>>,
+        authSender: android.content.IntentSender? = null
+    ): Dataset {
+        val rv = autofillRow(title, subtitle)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val pres = Presentations.Builder().setMenuPresentation(rv).build()
+            return Dataset.Builder(pres).apply {
+                authSender?.let(::setAuthentication)
+                fields.forEach { (id, value) ->
+                    val fb = Field.Builder()
+                    if (value != null) fb.setValue(value)
+                    setField(id, fb.build())
+                }
+            }.build()
+        }
+        @Suppress("DEPRECATION")
+        return Dataset.Builder(rv).apply {
+            authSender?.let(::setAuthentication)
+            fields.forEach { (id, value) -> setValue(id, value) }
+        }.build()
+    }
+
     private fun buildStrongPasswordDataset(form: ParsedForm, domain: String?): Dataset {
         val suggestIntent = Intent(this, SuggestPasswordActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -65,10 +92,12 @@ class LazyFlowAutofillService : AutofillService() {
         }
         val pi = PendingIntent.getActivity(this, 702, suggestIntent, flags)
         val detail = if (form.passwordIds.size > 1) "Password & confirm" else domain?.ifBlank { "Generate" } ?: "Generate"
-        return Dataset.Builder(autofillRow("Strong password", detail)).apply {
-            setAuthentication(pi.intentSender)
-            form.passwordIds.forEach { pid -> setValue(pid, null) }
-        }.build()
+        return buildDataset(
+            title = "Strong password",
+            subtitle = detail,
+            fields = form.passwordIds.map { it to null },
+            authSender = pi.intentSender
+        )
     }
 
     override fun onFillRequest(
@@ -90,10 +119,11 @@ class LazyFlowAutofillService : AutofillService() {
         if (!domain.isNullOrBlank()) {
             val check = NativeEngine.checkUrl("https://$domain")
             if (check.isRisky) {
-                val warnView = autofillRow("Blocked by LazyFlow", check.threatType)
-                val ds = Dataset.Builder(warnView).apply {
-                    form.passwordIds.forEach { setValue(it, null) }
-                }.build()
+                val ds = buildDataset(
+                    title = "Blocked by LazyFlow",
+                    subtitle = check.threatType,
+                    fields = form.passwordIds.map { it to null }
+                )
                 callback.onSuccess(FillResponse.Builder().addDataset(ds).build())
                 return
             }
@@ -128,12 +158,13 @@ class LazyFlowAutofillService : AutofillService() {
                     } else {
                         entry.username.ifBlank { domain.orEmpty() }
                     }
-                    val ds = Dataset.Builder(autofillRow(entry.title, subtitle))
-                    form.usernameId?.let { ds.setValue(it, AutofillValue.forText(entry.username)) }
-                    if (entry.entryType == "password" && entry.password.isNotEmpty()) {
-                        form.primaryPasswordId?.let { ds.setValue(it, AutofillValue.forText(entry.password)) }
+                    val fields = buildList {
+                        form.usernameId?.let { add(it to AutofillValue.forText(entry.username)) }
+                        if (entry.entryType == "password" && entry.password.isNotEmpty()) {
+                            form.primaryPasswordId?.let { add(it to AutofillValue.forText(entry.password)) }
+                        }
                     }
-                    respBuilder.addDataset(ds.build())
+                    respBuilder.addDataset(buildDataset(entry.title, subtitle, fields))
                     addedAny = true
                 }
             }
@@ -153,12 +184,13 @@ class LazyFlowAutofillService : AutofillService() {
                     PendingIntent.FLAG_UPDATE_CURRENT
                 }
                 val pi = PendingIntent.getActivity(this, 701, intent, flags)
-                val ds = Dataset.Builder(autofillRow("LazyFlow Passwords", "Unlock vault")).apply {
-                    setAuthentication(pi.intentSender)
-                    form.usernameId?.let { setValue(it, null) }
-                    form.passwordIds.forEach { setValue(it, null) }
-                }.build()
-                respBuilder.addDataset(ds)
+                val fields = buildList {
+                    form.usernameId?.let { add(it to null) }
+                    form.passwordIds.forEach { add(it to null) }
+                }
+                respBuilder.addDataset(
+                    buildDataset("LazyFlow Passwords", "Unlock vault", fields, pi.intentSender)
+                )
                 addedAny = true
             }
         }
