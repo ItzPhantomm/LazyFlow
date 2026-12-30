@@ -170,6 +170,12 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Opt-in weekly charging-only background scan -->
+        <service
+            android:name=".data.ScheduledScanJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Shizuku provider (opt-in deeper read-only antivirus & miner visibility) -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

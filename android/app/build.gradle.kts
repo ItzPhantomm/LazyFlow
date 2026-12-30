@@ -12,8 +12,8 @@ android {
         applicationId = "com.lazyflow.security"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "3.1.0"
+        versionCode = 31
+        versionName = "3.1.5"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -26,7 +26,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

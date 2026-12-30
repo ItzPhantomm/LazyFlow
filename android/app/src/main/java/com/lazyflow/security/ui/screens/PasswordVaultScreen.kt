@@ -139,6 +139,8 @@ fun PasswordVaultScreen(
     var confirmDeleteEntry by remember { mutableStateOf<VaultEntry?>(null) }
     var addPasskeyMode by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf("") }
+    var clipClearAtSec by remember { mutableLongStateOf(0L) }
+    var clipClearLabel by remember { mutableStateOf("") }
     var hibpBreaches by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var isCheckingHibp by remember { mutableStateOf(false) }
     var tickSecs by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
@@ -599,6 +601,34 @@ fun PasswordVaultScreen(
             }
         }
 
+        if (clipClearAtSec > tickSecs) {
+            val remaining = (clipClearAtSec - tickSecs).coerceAtLeast(1L)
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.secondaryContainer.copy(alpha = 0.65f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "$clipClearLabel copied · clears in ${remaining}s",
+                        color = cs.onSecondaryContainer,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    TextButton(onClick = {
+                        vault.copySensitive("", "", autoClearMs = 0L)
+                        clipClearAtSec = 0L
+                        statusBanner = "Clipboard cleared."
+                    }) {
+                        Text("Clear now", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
         if (statusBanner.isNotBlank()) {
             item {
                 Text(statusBanner, color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 6.dp))
@@ -846,7 +876,9 @@ fun PasswordVaultScreen(
             onDismiss = { selectedGroupKey = null },
             onCopy = { label, value ->
                 vault.copySensitive(label, value)
-                statusBanner = "$label copied (auto-clears in 30s)"
+                clipClearLabel = label
+                clipClearAtSec = (System.currentTimeMillis() / 1000L) + 30L
+                statusBanner = ""
             },
             onEdit = { entry ->
                 editingEntry = entry
@@ -1039,7 +1071,9 @@ fun PasswordVaultScreen(
             onDismiss = { showGenerator = false },
             onCopy = { pw ->
                 vault.copySensitive("Generated password", pw)
-                statusBanner = "Generated password copied (auto-clears in 30s)"
+                clipClearLabel = "Generated password"
+                clipClearAtSec = (System.currentTimeMillis() / 1000L) + 30L
+                statusBanner = ""
                 showGenerator = false
             }
         )

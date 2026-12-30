@@ -163,6 +163,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         hideStatusBar()
+        com.lazyflow.security.realtime.DownloadWatcher.start(applicationContext)
         setContent {
             val context = LocalContext.current
             val store = remember { SecurityStore(context) }
@@ -2249,6 +2250,29 @@ private fun SettingsScreen(
                         "Refreshes phishing, ad & tracker lists silently in the background",
                         autoFeedUpdateEnabled,
                         onToggleAutoFeedUpdate
+                    )
+                    var scheduledScanEnabled by remember { mutableStateOf(topStore.isScheduledScanEnabled()) }
+                    var downloadWatcherEnabled by remember { mutableStateOf(topStore.isDownloadWatcherEnabled()) }
+                    ToggleSettingRow(
+                        "Weekly background scan (charging)",
+                        "Runs an app audit once a week while plugged in; notifies only on risks",
+                        scheduledScanEnabled,
+                        { enabled ->
+                            scheduledScanEnabled = enabled
+                            topStore.setScheduledScanEnabled(enabled)
+                            com.lazyflow.security.data.ScheduledScanJobService.schedule(topCtx, enabled)
+                        }
+                    )
+                    ToggleSettingRow(
+                        "Live Downloads watcher",
+                        "Silently scans new APKs, ZIPs & scripts in Downloads via Rust",
+                        downloadWatcherEnabled,
+                        { enabled ->
+                            downloadWatcherEnabled = enabled
+                            topStore.setDownloadWatcherEnabled(enabled)
+                            if (enabled) com.lazyflow.security.realtime.DownloadWatcher.start(topCtx)
+                            else com.lazyflow.security.realtime.DownloadWatcher.stop()
+                        }
                     )
                     var showBypassDialog by remember { mutableStateOf(false) }
                     TextButton(onClick = { showBypassDialog = true }) {
