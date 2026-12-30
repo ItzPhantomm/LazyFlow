@@ -249,19 +249,44 @@ pub fn check_hash(sha256: &str) -> Option<DetectionSignal> {
     None
 }
 
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let nlen = needle_lower.len();
+    if nlen == 0 || haystack.len() < nlen {
+        return false;
+    }
+    let first = needle_lower[0];
+    let limit = haystack.len() - nlen;
+    let mut i = 0;
+    while i <= limit {
+        if haystack[i].to_ascii_lowercase() == first {
+            let mut matched = true;
+            for j in 1..nlen {
+                if haystack[i + j].to_ascii_lowercase() != needle_lower[j] {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 pub fn scan_byte_patterns(bytes: &[u8]) -> Vec<DetectionSignal> {
     if bytes.is_empty() {
         return Vec::new();
     }
-    // Scan ASCII/UTF-8 lowercase view capped to 2 MB per call for bounded latency.
+    // Zero-allocation ASCII case-insensitive scan capped to 2 MB per call.
     let cap = bytes.len().min(2 * 1024 * 1024);
-    let text = String::from_utf8_lossy(&bytes[..cap]);
-    let lower = text.to_ascii_lowercase();
+    let view = &bytes[..cap];
 
     let mut signals = Vec::new();
     for (needle, rule_id, desc, category, weight, mitre) in BYTE_PATTERNS {
         let needle_lower = needle.to_ascii_lowercase();
-        if lower.contains(&needle_lower) {
+        if contains_ascii_ci(view, needle_lower.as_bytes()) {
             signals.push(DetectionSignal {
                 engine: "sig.pattern".into(),
                 rule_id: (*rule_id).into(),
@@ -273,4 +298,16 @@ pub fn scan_byte_patterns(bytes: &[u8]) -> Vec<DetectionSignal> {
         }
     }
     signals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_alloc_ci_matches_mixed_case_miner() {
+        let sample = b"connect to StRaTuM+TCP://pool.example.org:3333";
+        let sigs = scan_byte_patterns(sample);
+        assert!(sigs.iter().any(|s| s.rule_id == "LF-MNR-0001"));
+    }
 }

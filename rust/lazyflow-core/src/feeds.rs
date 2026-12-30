@@ -7,6 +7,68 @@ use serde::Serialize;
 
 use crate::types::{DetectionSignal, ThreatCategory};
 
+/// Compact 64 KB Bloom pre-filter for O(1) L1-cache negative domain lookups.
+#[derive(Debug)]
+struct DomainBloom {
+    bits: Vec<u64>,
+}
+
+impl Default for DomainBloom {
+    fn default() -> Self {
+        Self { bits: Vec::new() }
+    }
+}
+
+impl DomainBloom {
+    const WORDS: usize = 8192; // 8192 * 8 = 64 KB = 524,288 bits
+
+    fn from_sets(sets: &[&HashSet<String>]) -> Self {
+        let total: usize = sets.iter().map(|s| s.len()).sum();
+        if total == 0 {
+            return Self::default();
+        }
+        let mut bits = vec![0u64; Self::WORDS];
+        let mask = (Self::WORDS * 64 - 1) as u64;
+        for set in sets {
+            for item in *set {
+                let (h1, h2) = Self::hashes(item);
+                let i1 = (h1 & mask) as usize;
+                let i2 = (h2 & mask) as usize;
+                let i3 = ((h1.wrapping_add(h2.wrapping_mul(31))) & mask) as usize;
+                bits[i1 >> 6] |= 1u64 << (i1 & 63);
+                bits[i2 >> 6] |= 1u64 << (i2 & 63);
+                bits[i3 >> 6] |= 1u64 << (i3 & 63);
+            }
+        }
+        Self { bits }
+    }
+
+    fn may_contain(&self, domain: &str) -> bool {
+        if self.bits.is_empty() {
+            return false;
+        }
+        let mask = (Self::WORDS * 64 - 1) as u64;
+        let (h1, h2) = Self::hashes(domain);
+        let i1 = (h1 & mask) as usize;
+        let i2 = (h2 & mask) as usize;
+        let i3 = ((h1.wrapping_add(h2.wrapping_mul(31))) & mask) as usize;
+        (self.bits[i1 >> 6] & (1u64 << (i1 & 63))) != 0
+            && (self.bits[i2 >> 6] & (1u64 << (i2 & 63))) != 0
+            && (self.bits[i3 >> 6] & (1u64 << (i3 & 63))) != 0
+    }
+
+    fn hashes(s: &str) -> (u64, u64) {
+        let mut h1: u64 = 0xcbf29ce484222325;
+        let mut h2: u64 = 0x9e3779b97f4a7c15;
+        for b in s.bytes() {
+            h1 ^= b as u64;
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 = h2.rotate_left(5) ^ (b as u64).wrapping_mul(0x517cc1b727220a95);
+        }
+        (h1, h2)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct DynamicFeeds {
     pub phishing: HashSet<String>,
@@ -16,6 +78,7 @@ pub struct DynamicFeeds {
     pub sponsors: HashSet<String>,
     pub trackers: HashSet<String>,
     pub nsfw: HashSet<String>,
+    bloom: DomainBloom,
     pub loaded_from: Option<String>,
 }
 
@@ -106,14 +169,26 @@ pub fn load_feeds_from_dir(dir: &str) -> Result<FeedStats, String> {
         }
     };
 
+    let phishing = read_cat("phishing.txt", 40_000);
+    let ip_loggers = read_cat("ip_loggers.txt", 10_000);
+    let mining_pools = read_cat("mining_pools.txt", 10_000);
+    let ads = read_cat("ads.txt", 60_000);
+    let sponsors = read_cat("sponsors.txt", 20_000);
+    let trackers = read_cat("trackers.txt", 30_000);
+    let nsfw = read_cat("nsfw.txt", 30_000);
+    let bloom = DomainBloom::from_sets(&[
+        &phishing, &ip_loggers, &mining_pools, &ads, &sponsors, &trackers, &nsfw,
+    ]);
+
     let next = DynamicFeeds {
-        phishing: read_cat("phishing.txt", 40_000),
-        ip_loggers: read_cat("ip_loggers.txt", 10_000),
-        mining_pools: read_cat("mining_pools.txt", 10_000),
-        ads: read_cat("ads.txt", 60_000),
-        sponsors: read_cat("sponsors.txt", 20_000),
-        trackers: read_cat("trackers.txt", 30_000),
-        nsfw: read_cat("nsfw.txt", 30_000),
+        phishing,
+        ip_loggers,
+        mining_pools,
+        ads,
+        sponsors,
+        trackers,
+        nsfw,
+        bloom,
         loaded_from: Some(dir.to_string()),
     };
 
@@ -162,8 +237,29 @@ fn stats_from(f: &DynamicFeeds) -> FeedStats {
     }
 }
 
+fn domain_may_exist_in_bloom(bloom: &DomainBloom, domain: &str) -> bool {
+    if bloom.bits.is_empty() {
+        return false;
+    }
+    let d = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if bloom.may_contain(&d) {
+        return true;
+    }
+    let mut rest = d.as_str();
+    while let Some(pos) = rest.find('.') {
+        rest = &rest[pos + 1..];
+        if rest.contains('.') && bloom.may_contain(rest) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn check_threat_feeds(domain: &str) -> Option<DetectionSignal> {
     let guard = feeds_store().read().ok()?;
+    if !domain_may_exist_in_bloom(&guard.bloom, domain) {
+        return None;
+    }
     if matches_domain_or_parent(&guard.ip_loggers, domain) {
         return Some(DetectionSignal {
             engine: "feed.iplogger".into(),
@@ -199,6 +295,9 @@ pub fn check_threat_feeds(domain: &str) -> Option<DetectionSignal> {
 
 pub fn check_ad_sponsor_feeds(domain: &str) -> Option<DetectionSignal> {
     let guard = feeds_store().read().ok()?;
+    if !domain_may_exist_in_bloom(&guard.bloom, domain) {
+        return None;
+    }
     if matches_domain_or_parent(&guard.ads, domain) {
         return Some(DetectionSignal {
             engine: "feed.adblock".into(),
@@ -224,6 +323,9 @@ pub fn check_ad_sponsor_feeds(domain: &str) -> Option<DetectionSignal> {
 
 pub fn check_tracker_feeds(domain: &str) -> Option<DetectionSignal> {
     let guard = feeds_store().read().ok()?;
+    if !domain_may_exist_in_bloom(&guard.bloom, domain) {
+        return None;
+    }
     if matches_domain_or_parent(&guard.trackers, domain) {
         return Some(DetectionSignal {
             engine: "feed.privacy".into(),
@@ -239,6 +341,9 @@ pub fn check_tracker_feeds(domain: &str) -> Option<DetectionSignal> {
 
 pub fn check_nsfw_feeds(domain: &str) -> Option<DetectionSignal> {
     let guard = feeds_store().read().ok()?;
+    if !domain_may_exist_in_bloom(&guard.bloom, domain) {
+        return None;
+    }
     if matches_domain_or_parent(&guard.nsfw, domain) {
         return Some(DetectionSignal {
             engine: "feed.nsfw".into(),
@@ -250,4 +355,18 @@ pub fn check_nsfw_feeds(domain: &str) -> Option<DetectionSignal> {
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bloom_filter_finds_inserted_and_parent_domains() {
+        let mut set = HashSet::new();
+        set.insert("bad-tracker.example".to_string());
+        let bloom = DomainBloom::from_sets(&[&set]);
+        assert!(domain_may_exist_in_bloom(&bloom, "bad-tracker.example"));
+        assert!(domain_may_exist_in_bloom(&bloom, "sub.bad-tracker.example"));
+    }
 }

@@ -18,7 +18,7 @@ pub fn engine_info() -> EngineInfo {
     EngineInfo {
         name: "LazyFlow Core",
         version: env!("CARGO_PKG_VERSION"),
-        rules_version: "2026.12.22-base",
+        rules_version: "2026.12.30-v3.2",
         hash_signatures: signatures::KNOWN_BAD_HASHES.len(),
         byte_patterns: signatures::BYTE_PATTERNS.len(),
         mining_pools: miner::MINING_POOL_DOMAINS.len(),
